@@ -10,6 +10,7 @@ const FS = `precision highp float;varying vec2 v;
 uniform sampler2D src,fino,largo;uniform vec4 rect;uniform vec2 px;
 uniform float forca,contraste,pivo,preto,branco,sat,teal,oliva,luzEv,temp,grao,haze,hal,vin;
 uniform vec3 sombra,luz;uniform sampler2D lut;uniform float lutN;
+uniform sampler2D masc;uniform float temM,flash,arr,nit,asp;uniform vec2 alvo;
 float h(vec2 p){vec3 q=fract(vec3(p.xyx)*.1031);q+=dot(q,q.yzx+33.33);return fract((q.x+q.y)*q.z);}
 float n(vec2 p){vec2 i=floor(p),f=fract(p);f=f*f*(3.-2.*f);
  return mix(mix(h(i),h(i+vec2(1,0)),f.x),mix(h(i+vec2(0,1)),h(i+vec2(1,1)),f.x),f.y)-.5;}
@@ -18,17 +19,31 @@ vec3 lin(vec3 c){return pow(c,vec3(2.2));}
 // LUT 3D guardado como fatias de azul lado a lado
 vec3 fatia(vec3 c,float b){return texture2D(lut,vec2((b*lutN+c.r*(lutN-1.)+.5)/(lutN*lutN),(c.g*(lutN-1.)+.5)/lutN)).rgb;}
 vec3 cubo(vec3 c){c=clamp(c,0.,1.);float b=c.b*(lutN-1.),k=min(floor(b),lutN-2.);return mix(fatia(c,k),fatia(c,k+1.),b-k);}
+float pessoa(vec2 u){return smoothstep(.55,.92,texture2D(masc,u).r);}
 void main(){
  vec2 t=vec2(v.x,1.-v.y),p=rect.xy+t*rect.zw,u=vec2(p.x,1.-p.y);
- vec3 c=lin(texture2D(src,u).rgb),bl=lin(texture2D(largo,u).rgb),bf=lin(texture2D(fino,u).rgb);
+ vec3 s0=texture2D(src,u).rgb;
+ if(nit>0.){vec2 e=vec2(1.,asp)*.0011;vec3 md=(texture2D(src,u+vec2(e.x,0.)).rgb+texture2D(src,u-vec2(e.x,0.)).rgb+texture2D(src,u+vec2(0.,e.y)).rgb+texture2D(src,u-vec2(0.,e.y)).rgb)*.25;s0=clamp(s0+(s0-md)*nit,0.,1.);}
+ vec3 c=lin(s0),bl=lin(texture2D(largo,u).rgb),bf=lin(texture2D(fino,u).rgb);
+ // flash: queda da luz a partir do ponto tocado; com pessoa achada, a luz pega nela
+ vec2 dv=(p-alvo)*vec2(1.,1./asp)/max(1.,1./asp);float qd=exp(-dot(dv,dv)/.075),pe=temM>0.?pessoa(u):qd;
+ // arrasto: o fundo escorre como obturador lento, a pessoa fica congelada
+ if(arr>0.){vec3 s=vec3(0.);float w=0.;for(int i=0;i<24;i++){float f=float(i)/23.-.5;vec2 k=u+vec2(1.,.32*asp)*f*arr*.13;vec3 a=lin(texture2D(src,k).rgb);
+   float g=(temM>0.?1.02-pessoa(k):1.)*(.35+3.*L(a));s+=a*g;w+=g;}
+  c=mix(s/w,c,pe);}
  // haze: difusão larga, como filtro de névoa na lente
  c=mix(c,bl,haze*.34)+bl*haze*.16;
  // halation: sangra vermelho em volta das luzes, não dentro delas
  c+=vec3(1.,.22,.05)*L(bf)*hal*1.5*(1.-smoothstep(.35,.95,L(c)));
+ if(flash>0.){
+  float so=temM>0.?pessoa(u+vec2(.012,.018*asp))*(1.-pe)*.4:0.;
+  float lz=temM>0.?pe*(.5+.5*exp(-dot(dv,dv)/.3))+(1.-pe)*qd*.16:qd;
+  // fundo cai quase 2,5 pontos; quem está perto recebe luz dura, frontal e levemente rosada
+  c=c*mix(1.,.18,flash)*(1.-so*flash)+(mix(c,L(c)*vec3(1.1,.98,.94),.38)*2.6+.004)*lz*flash;}
  c*=pow(2.,luzEv);c*=vec3(1.+temp*.22,1.+temp*.02,1.-temp*.24);
  // ombro suave: altas não estouram
  vec3 x=pow(max(c,0.),vec3(1./2.2));
- x=mix(x,.8+.2*(1.-exp(-(x-.8)/.2)),step(.8,x)*min(1.,haze+hal+abs(luzEv)+abs(temp)));
+ x=mix(x,.8+.2*(1.-exp(-(x-.8)/.2)),step(.8,x)*min(1.,flash*2.+haze+hal+abs(luzEv)+abs(temp)));
  vec3 g=x;
  float az=max(0.,g.b-g.r);g.g+=teal*az*.22;g.b-=teal*az*.2;
  float vd=max(0.,g.g-max(g.r,g.b));g.r+=oliva*vd*.6;g.g-=oliva*vd*.22;
@@ -77,7 +92,7 @@ class Motor {
     gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
     gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1,-1,3,-1,-1,3]), gl.STATIC_DRAW);
     gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
-    this.tSrc = this.tex(); this.alvos = null; this.luts = new Map();
+    this.tSrc = this.tex(); this.alvos = null; this.luts = new Map(); this.tMasc = this.tex(1, 1); if (this.masc) this.porMascara(this.masc); else this.alvo ??= [.5, .42];
   }
   tex(w, h) {
     const gl = this.gl, t = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, t);
@@ -91,7 +106,7 @@ class Motor {
     const c = document.createElement('canvas'); c.width = Math.round(W * e); c.height = Math.round(H * e);
     const x = c.getContext('2d'); x.imageSmoothingQuality = 'high'; x.drawImage(img, 0, 0, c.width, c.height);
     if (this.fonte) this.fonte.width = this.fonte.height = 0;
-    this.fonte = c; this.w = c.width; this.h = c.height; this.subir();
+    this.fonte = c; this.w = c.width; this.h = c.height; this.masc = null; this.alvo = [.5, .42]; this.subir();
   }
   subir() {
     const gl = this.gl;
@@ -113,6 +128,13 @@ class Motor {
     passa(base, tmp, 2.6, 0, 0); passa(tmp.t, largo, 0, 2.6, 0);
     gl.bindFramebuffer(gl.FRAMEBUFFER, null); gl.deleteTexture(base);
   }
+  // máscara da pessoa: { d: Uint8Array, w, h } de cima para baixo
+  porMascara(m) {
+    const gl = this.gl; this.masc = m;
+    const f = new Uint8Array(m.w * m.h); for (let y = 0; y < m.h; y++) f.set(m.d.subarray(y * m.w, (y + 1) * m.w), (m.h - 1 - y) * m.w);
+    gl.bindTexture(gl.TEXTURE_2D, this.tMasc); gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.LUMINANCE, m.w, m.h, 0, gl.LUMINANCE, gl.UNSIGNED_BYTE, f); gl.pixelStorei(gl.UNPACK_ALIGNMENT, 4);
+  }
   texLut(l) {
     if (!this.luts.has(l.id)) {
       const gl = this.gl, n = l.lut.n, t = this.tex(); this.luts.set(l.id, t);
@@ -129,6 +151,9 @@ class Motor {
     [this.tSrc, this.alvos[1].t, this.alvos[2].t].forEach((t, i) => { gl.activeTexture(gl.TEXTURE0 + i); gl.bindTexture(gl.TEXTURE_2D, t); });
     gl.activeTexture(gl.TEXTURE3); gl.bindTexture(gl.TEXTURE_2D, look.lut ? this.texLut(look) : this.tSrc);
     gl.uniform1i(u.lut, 3); gl.uniform1f(u.lutN, look.lut ? look.lut.n : 0);
+    gl.activeTexture(gl.TEXTURE4); gl.bindTexture(gl.TEXTURE_2D, this.tMasc); gl.uniform1i(u.masc, 4); gl.uniform1f(u.temM, this.masc ? 1 : 0);
+    gl.uniform1f(u.flash, (aj.flash || 0) / 100); gl.uniform1f(u.arr, (aj.arr || 0) / 100); gl.uniform1f(u.nit, (look.nit || 0) * aj.forca / 100);
+    gl.uniform1f(u.asp, this.w / this.h); gl.uniform2f(u.alvo, ...this.alvo);
     gl.uniform1i(u.src, 0); gl.uniform1i(u.fino, 1); gl.uniform1i(u.largo, 2);
     gl.uniform4f(u.rect, ...rect); gl.uniform2f(u.px, w, h);
     for (const k of ['contraste','pivo','preto','branco','sat','teal','oliva']) gl.uniform1f(u[k], look[k]);
