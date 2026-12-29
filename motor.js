@@ -1,0 +1,126 @@
+// Motor de imagem: WebGL. Tudo roda no aparelho, nenhuma foto sai dele.
+const VS = `attribute vec2 a;varying vec2 v;void main(){v=a*.5+.5;gl_Position=vec4(a,0.,1.);}`;
+const FS_BLUR = `precision highp float;varying vec2 v;uniform sampler2D t;uniform vec2 d;uniform float corte;
+void main(){vec3 s=vec3(0.);float w=0.;
+ for(int i=-12;i<=12;i++){float f=float(i);float g=exp(-f*f/60.);vec3 c=texture2D(t,v+d*f).rgb;
+  if(corte>0.){float l=max(c.r,max(c.g,c.b));c*=smoothstep(corte,1.,l);}
+  s+=c*g;w+=g;}
+ gl_FragColor=vec4(s/w,1.);}`;
+const FS = `precision highp float;varying vec2 v;
+uniform sampler2D src,fino,largo;uniform vec4 rect;uniform vec2 px;
+uniform float forca,contraste,pivo,preto,branco,sat,teal,oliva,luzEv,temp,grao,haze,hal,vin;
+uniform vec3 sombra,luz;
+float h(vec2 p){vec3 q=fract(vec3(p.xyx)*.1031);q+=dot(q,q.yzx+33.33);return fract((q.x+q.y)*q.z);}
+float n(vec2 p){vec2 i=floor(p),f=fract(p);f=f*f*(3.-2.*f);
+ return mix(mix(h(i),h(i+vec2(1,0)),f.x),mix(h(i+vec2(0,1)),h(i+vec2(1,1)),f.x),f.y)-.5;}
+float L(vec3 c){return dot(c,vec3(.2126,.7152,.0722));}
+vec3 lin(vec3 c){return pow(c,vec3(2.2));}
+void main(){
+ vec2 t=vec2(v.x,1.-v.y),p=rect.xy+t*rect.zw,u=vec2(p.x,1.-p.y);
+ vec3 c=lin(texture2D(src,u).rgb),bl=lin(texture2D(largo,u).rgb),bf=lin(texture2D(fino,u).rgb);
+ // haze: difusão larga, como filtro de névoa na lente
+ c=mix(c,bl,haze*.34)+bl*haze*.16;
+ // halation: sangra vermelho em volta das luzes, não dentro delas
+ c+=vec3(1.,.22,.05)*L(bf)*hal*1.5*(1.-smoothstep(.35,.95,L(c)));
+ c*=pow(2.,luzEv);c*=vec3(1.+temp*.22,1.+temp*.02,1.-temp*.24);
+ // ombro suave: altas não estouram
+ vec3 x=pow(max(c,0.),vec3(1./2.2));
+ x=mix(x,.8+.2*(1.-exp(-(x-.8)/.2)),step(.8,x)*min(1.,haze+hal+abs(luzEv)+abs(temp)));
+ vec3 g=x;
+ float az=max(0.,g.b-g.r);g.g+=teal*az*.22;g.b-=teal*az*.2;
+ float vd=max(0.,g.g-max(g.r,g.b));g.r+=oliva*vd*.6;g.g-=oliva*vd*.22;
+ float l=L(g);g=mix(vec3(l),g,sat);
+ g+=sombra*(1.-l)*(1.-l)*2.+luz*l*l*1.4;
+ // curva em S em volta do pivô, sem cortar as pontas
+ g=clamp(g,0.,1.);
+ vec3 lo=pivo*pow(g/pivo,vec3(contraste)),hi=1.-(1.-pivo)*pow((1.-g)/(1.-pivo),vec3(contraste));
+ g=mix(lo,hi,step(pivo,g));
+ g=preto+g*(branco-preto);
+ x=mix(x,g,forca);
+ vec2 q=(t-.5)*1.42;x*=1.-vin*.75*smoothstep(.25,1.15,dot(q,q));
+ // grão com tamanho fixo em relação à foto, mais forte nos meios-tons
+ vec2 gp=v*px/max(px.x,px.y)*1500.;float a=L(x);
+ float gr=n(gp)*.7+n(gp*.52+71.)*.6;
+ x+=(gr+.25*vec3(n(gp+13.),n(gp+37.),n(gp+59.))*step(.01,sat))*grao*.2*(.35+2.6*a*(1.-a));
+ gl_FragColor=vec4(clamp(x,0.,1.),1.);}`;
+
+class Motor {
+  constructor() {
+    this.cv = document.createElement('canvas');
+    this.fonte = null;
+    this.cv.addEventListener('webglcontextlost', e => { e.preventDefault(); this.morto = true; });
+    this.cv.addEventListener('webglcontextrestored', () => { this.iniciar(); if (this.fonte) this.subir(); this.aoVoltar?.(); });
+    this.iniciar();
+  }
+  iniciar() {
+    const gl = this.gl = this.cv.getContext('webgl', { alpha:false, antialias:false, preserveDrawingBuffer:true });
+    if (!gl) throw new Error('sem webgl');
+    this.morto = false;
+    this.max = Math.min(4096, gl.getParameter(gl.MAX_TEXTURE_SIZE));
+    const prog = fs => {
+      const p = gl.createProgram();
+      for (const [k, s] of [[gl.VERTEX_SHADER, VS], [gl.FRAGMENT_SHADER, fs]]) {
+        const o = gl.createShader(k); gl.shaderSource(o, s); gl.compileShader(o);
+        if (!gl.getShaderParameter(o, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(o));
+        gl.attachShader(p, o);
+      }
+      gl.bindAttribLocation(p, 0, 'a'); gl.linkProgram(p);
+      if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(p));
+      const u = {}; for (let i = 0; i < gl.getProgramParameter(p, gl.ACTIVE_UNIFORMS); i++) { const n = gl.getActiveUniform(p, i).name; u[n] = gl.getUniformLocation(p, n); }
+      return { p, u };
+    };
+    this.pBlur = prog(FS_BLUR); this.pCor = prog(FS);
+    gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
+    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1,-1,3,-1,-1,3]), gl.STATIC_DRAW);
+    gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
+    this.tSrc = this.tex(); this.alvos = null;
+  }
+  tex(w, h) {
+    const gl = this.gl, t = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, t);
+    for (const [k, v] of [[gl.TEXTURE_MIN_FILTER, gl.LINEAR], [gl.TEXTURE_MAG_FILTER, gl.LINEAR], [gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE], [gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE]]) gl.texParameteri(gl.TEXTURE_2D, k, v);
+    if (w) gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, w, h, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+    return t;
+  }
+  carregar(img) {
+    const W = img.naturalWidth || img.width, H = img.naturalHeight || img.height;
+    const e = Math.min(1, this.max / Math.max(W, H), Math.sqrt(16e6 / (W * H)));
+    const c = document.createElement('canvas'); c.width = Math.round(W * e); c.height = Math.round(H * e);
+    const x = c.getContext('2d'); x.imageSmoothingQuality = 'high'; x.drawImage(img, 0, 0, c.width, c.height);
+    if (this.fonte) this.fonte.width = this.fonte.height = 0;
+    this.fonte = c; this.w = c.width; this.h = c.height; this.subir();
+  }
+  subir() {
+    const gl = this.gl;
+    // base reduzida em passos, pra o desfoque não cintilar
+    let m = this.fonte;
+    const alvo = 420 / Math.max(this.w, this.h), bw = Math.max(1, Math.round(this.w * alvo)), bh = Math.max(1, Math.round(this.h * alvo));
+    while (m.width > bw * 2) { const c = document.createElement('canvas'); c.width = m.width >> 1; c.height = Math.max(1, m.height >> 1); c.getContext('2d').drawImage(m, 0, 0, c.width, c.height); m = c; }
+    gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, true);
+    const poe = (t, c) => { gl.bindTexture(gl.TEXTURE_2D, t); gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, c); };
+    poe(this.tSrc, this.fonte);
+    const base = this.tex(); poe(base, m);
+    gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
+    this.alvos?.forEach(a => { gl.deleteTexture(a.t); gl.deleteFramebuffer(a.f); });
+    this.alvos = [0,1,2].map(() => { const t = this.tex(bw, bh), f = gl.createFramebuffer(); gl.bindFramebuffer(gl.FRAMEBUFFER, f); gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, t, 0); return { t, f }; });
+    gl.useProgram(this.pBlur.p); gl.viewport(0, 0, bw, bh); gl.activeTexture(gl.TEXTURE0); gl.uniform1i(this.pBlur.u.t, 0);
+    const passa = (de, para, dx, dy, corte) => { gl.bindFramebuffer(gl.FRAMEBUFFER, para.f); gl.bindTexture(gl.TEXTURE_2D, de); gl.uniform2f(this.pBlur.u.d, dx / bw, dy / bh); gl.uniform1f(this.pBlur.u.corte, corte); gl.drawArrays(gl.TRIANGLES, 0, 3); };
+    const [tmp, fino, largo] = this.alvos;
+    passa(base, tmp, .55, 0, .72); passa(tmp.t, fino, 0, .55, 0);
+    passa(base, tmp, 2.6, 0, 0); passa(tmp.t, largo, 0, 2.6, 0);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null); gl.deleteTexture(base);
+  }
+  desenhar(look, aj, rect, w, h) {
+    const gl = this.gl, u = this.pCor.u;
+    if (this.cv.width !== w || this.cv.height !== h) { this.cv.width = w; this.cv.height = h; }
+    gl.viewport(0, 0, w, h); gl.useProgram(this.pCor.p);
+    [this.tSrc, this.alvos[1].t, this.alvos[2].t].forEach((t, i) => { gl.activeTexture(gl.TEXTURE0 + i); gl.bindTexture(gl.TEXTURE_2D, t); });
+    gl.uniform1i(u.src, 0); gl.uniform1i(u.fino, 1); gl.uniform1i(u.largo, 2);
+    gl.uniform4f(u.rect, ...rect); gl.uniform2f(u.px, w, h);
+    for (const k of ['contraste','pivo','preto','branco','sat','teal','oliva']) gl.uniform1f(u[k], look[k]);
+    gl.uniform3f(u.sombra, ...look.sombra); gl.uniform3f(u.luz, ...look.luz);
+    gl.uniform1f(u.forca, aj.forca / 100); gl.uniform1f(u.luzEv, aj.luz / 60); gl.uniform1f(u.temp, aj.temp / 100);
+    for (const k of ['grao','haze','hal','vin']) gl.uniform1f(u[k], aj[k] / 100);
+    gl.drawArrays(gl.TRIANGLES, 0, 3);
+    return this.cv;
+  }
+}

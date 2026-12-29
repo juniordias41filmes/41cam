@@ -1,0 +1,137 @@
+{
+const $ = i => document.getElementById(i);
+const AJ = [
+  ['luz','Luz',-100,100],['temp','Temperatura',-100,100],['grao','Grão',0,100],
+  ['haze','Haze',0,100],['hal','Halation',0,100],['vin','Vinheta',0,100]];
+const FORMATOS = [['original','Original',0],['4x5','4:5',4/5],['3x4','3:4',3/4],['9x16','9:16',9/16],['1x1','1:1',1],['16x9','16:9',16/9]];
+const MOLDURAS = [['sem','Sem moldura'],['branca','Moldura branca'],['preta','Moldura preta'],['marca','Assinatura 41']];
+const tela = $('tela'), ctx = tela.getContext('2d');
+const logo = new Image(); logo.src = 'img/logo-41filmes.png';
+let motor, look = LOOKS[1], sel = 'luz', aba = 'looks', formato = FORMATOS[0], moldura = 'sem', ox = .5, oy = .5, antes = false, pedido = 0, blob = null, nomeArq = '';
+const aj = { forca:100, luz:0, temp:0, ...look.fx };
+const NEUTRO = { forca:0, luz:0, temp:0, grao:0, haze:0, hal:0, vin:0 };
+
+const avisa = (t, ms = 2600) => { $('aviso').textContent = t; clearTimeout(avisa.t); if (ms) avisa.t = setTimeout(() => $('aviso').textContent = '', ms); };
+
+function corte() {
+  const r = motor.w / motor.h, a = formato[2] || r;
+  const w = a < r ? a / r : 1, h = a < r ? 1 : r / a;
+  return [(1 - w) * ox, (1 - h) * oy, w, h];
+}
+function logoCor(cor, w) {
+  const c = document.createElement('canvas'); c.width = Math.max(1, Math.round(w)); c.height = Math.max(1, Math.round(w * 270 / 690));
+  const x = c.getContext('2d'); x.drawImage(logo, 0, 0, c.width, c.height); x.globalCompositeOperation = 'source-in'; x.fillStyle = cor; x.fillRect(0, 0, c.width, c.height); return c;
+}
+// desenha a peça final (foto + moldura + assinatura) com o lado maior da foto em `lado`
+function compor(alvo, x, lado) {
+  const r = corte(), W = r[2] * motor.w, H = r[3] * motor.h, e = Math.min(1, lado / Math.max(W, H));
+  let w = Math.max(1, Math.round(W * e)), h = Math.max(1, Math.round(H * e));
+  const temB = moldura === 'branca' || moldura === 'preta';
+  let b = temB ? Math.round(Math.min(w, h) * .055) : 0;
+  const area = (w + 2 * b) * (h + 2 * b);
+  if (area > 16.5e6) { const k = Math.sqrt(16.5e6 / area); w = Math.floor(w * k); h = Math.floor(h * k); b = Math.floor(b * k); }
+  const g = antes ? motor.desenhar(LOOKS[0], NEUTRO, r, w, h) : motor.desenhar(look, aj, r, w, h);
+  alvo.width = w + 2 * b; alvo.height = h + 2 * b;
+  if (b) { x.fillStyle = moldura === 'branca' ? '#fff' : '#000'; x.fillRect(0, 0, alvo.width, alvo.height); }
+  x.drawImage(g, b, b);
+  if (moldura === 'marca' && logo.complete && logo.naturalWidth) {
+    const lw = Math.min(w, h) * .2, m = Math.min(w, h) * .05, l = logoCor('#fff', lw);
+    x.globalAlpha = .85; x.drawImage(l, w - l.width - m, h - l.height - m); x.globalAlpha = 1;
+  }
+}
+function pinta() {
+  pedido = 0; if (!motor?.fonte || motor.morto) return;
+  const P = $('palco').getBoundingClientRect(), d = Math.min(3, devicePixelRatio || 1);
+  compor(tela, ctx, Math.min(1600, Math.max(P.width, P.height) * d));
+  const e = Math.min(P.width / tela.width, P.height / tela.height);
+  tela.style.width = tela.width * e + 'px'; tela.style.height = tela.height * e + 'px';
+}
+const pede = () => { if (!pedido) pedido = requestAnimationFrame(pinta); };
+
+function miniaturas() {
+  const r = motor.w / motor.h, a = 68 / 80, w = a < r ? a / r : 1, h = a < r ? 1 : r / a;
+  LOOKS.forEach((l, i) => {
+    const g = motor.desenhar(l, { ...NEUTRO, forca:100, haze:l.fx.haze, hal:l.fx.hal, vin:l.fx.vin }, [(1 - w) / 2, (1 - h) / 2, w, h], 204, 240);
+    $('looks').children[i].firstChild.getContext('2d').drawImage(g, 0, 0);
+  });
+}
+function regua() {
+  const f = aba === 'looks' ? ['forca','Intensidade',0,100] : AJ.find(a => a[0] === sel);
+  $('regua').style.visibility = aba === 'formato' || (aba === 'looks' && look.id === 'original') ? 'hidden' : '';
+  $('nome').textContent = f[1]; const v = $('valor'); v.min = f[2]; v.max = f[3]; v.value = aj[f[0]]; v.dataset.k = f[0]; $('num').textContent = aj[f[0]];
+}
+function marca() {
+  const p = (id, f) => [...$(id).children].forEach((b, i) => b.setAttribute('aria-pressed', f(i)));
+  p('looks', i => LOOKS[i] === look); p('ajustes', i => AJ[i][0] === sel); p('formatos', i => FORMATOS[i] === formato); p('molduras', i => MOLDURAS[i][0] === moldura);
+  document.querySelectorAll('.aba').forEach(b => { b.setAttribute('aria-pressed', b.dataset.p === aba); $('p-' + b.dataset.p).hidden = b.dataset.p !== aba; });
+  regua(); pede();
+}
+const botoes = (id, lista, nome, ao) => lista.forEach(it => { const b = document.createElement('button'); b.textContent = nome(it); b.onclick = () => { ao(it); b.scrollIntoView({ inline:'center', block:'nearest', behavior:'smooth' }); marca(); }; $(id).append(b); });
+botoes('looks', LOOKS, l => l.nome, l => { look = l; Object.assign(aj, l.fx, { forca:100 }); });
+[...$('looks').children].forEach(b => { const c = document.createElement('canvas'); c.width = 204; c.height = 240; b.prepend(c); });
+botoes('ajustes', AJ, a => a[1], a => sel = a[0]);
+botoes('formatos', FORMATOS, f => f[1], f => { formato = f; ox = oy = .5; if (f[2]) avisa('Arraste a foto para enquadrar'); });
+botoes('molduras', MOLDURAS, m => m[1], m => moldura = m[0]);
+document.querySelectorAll('.aba').forEach(b => b.onclick = () => { aba = b.dataset.p; avisa(''); marca(); });
+
+$('valor').oninput = e => { aj[e.target.dataset.k] = +e.target.value; $('num').textContent = e.target.value; pede(); };
+$('valor').ondblclick = e => { const k = e.target.dataset.k; aj[k] = k === 'forca' ? 100 : look.fx[k] ?? 0; regua(); pede(); };
+
+const ver = v => () => { if (antes !== v) { antes = v; pede(); } };
+$('antes').onpointerdown = ver(true);
+for (const e of ['pointerup','pointercancel','pointerleave']) $('antes').addEventListener(e, ver(false));
+$('antes').oncontextmenu = e => e.preventDefault();
+
+let ini = null;
+tela.onpointerdown = e => { if (formato[2]) { ini = [e.clientX, e.clientY, ox, oy]; tela.setPointerCapture(e.pointerId); } };
+tela.onpointermove = e => {
+  if (!ini) return; const r = corte(), lim = v => Math.min(1, Math.max(0, v));
+  if (r[2] < .999) ox = lim(ini[2] - (e.clientX - ini[0]) / tela.clientWidth * r[2] / (1 - r[2]));
+  if (r[3] < .999) oy = lim(ini[3] - (e.clientY - ini[1]) / tela.clientHeight * r[3] / (1 - r[3]));
+  pede();
+};
+tela.onpointerup = tela.onpointercancel = () => ini = null;
+
+function abre(url, ok) {
+  const im = new Image();
+  im.onload = () => { try { motor.carregar(im); ox = oy = .5; miniaturas(); marca(); ok?.(); } catch (e) { avisa('Não deu para abrir essa foto. Tente outra.', 5000); } finally { if (url.startsWith('blob:')) URL.revokeObjectURL(url); } };
+  im.onerror = () => avisa('Não deu para abrir essa foto. Tente outra.', 5000);
+  im.src = url;
+}
+for (const id of ['rolo','camera']) $(id).onchange = e => { const f = e.target.files[0]; e.target.value = ''; if (f) { avisa('Abrindo…', 0); abre(URL.createObjectURL(f), () => avisa('')); } };
+
+async function manda() {
+  const f = new File([blob], nomeArq, { type:'image/jpeg' });
+  if (navigator.canShare?.({ files:[f] })) { await navigator.share({ files:[f] }); return; }
+  const a = document.createElement('a'); a.href = $('pronta').src; a.download = nomeArq; a.click();
+}
+$('salvar').onclick = () => {
+  if (!motor?.fonte) return; const b = $('salvar'); b.disabled = true; b.textContent = 'Revelando…';
+  const fim = () => { b.disabled = false; b.textContent = 'Salvar'; };
+  setTimeout(() => {
+    try {
+      const c = document.createElement('canvas'); antes = false; compor(c, c.getContext('2d'), 4096);
+      const tam = c.width + ' × ' + c.height;
+      c.toBlob(r => {
+        fim(); c.width = c.height = 0; pede(); if (!r) return avisa('Não deu para salvar. Tente de novo.', 5000);
+        blob = r; const d = new Date(), z = n => String(n).padStart(2, '0');
+        nomeArq = `41_${look.id}_${d.getFullYear()}${z(d.getMonth() + 1)}${z(d.getDate())}_${z(d.getHours())}${z(d.getMinutes())}${z(d.getSeconds())}.jpg`;
+        URL.revokeObjectURL($('pronta').src); $('pronta').src = URL.createObjectURL(r);
+        const comp = navigator.canShare?.({ files:[new File([r], nomeArq, { type:'image/jpeg' })] });
+        $('dica').textContent = tam + (comp ? '. Toque em Salvar e escolha “Salvar Imagem”.' : '. Segure o dedo na foto e escolha “Salvar em Fotos”.');
+        $('enviar').textContent = comp ? 'Salvar no iPhone' : 'Baixar arquivo'; $('folha').hidden = false;
+      }, 'image/jpeg', .95);
+    } catch (e) { fim(); avisa('Não deu para salvar. Tente de novo.', 5000); }
+  }, 30);
+};
+$('enviar').onclick = () => manda().catch(e => { if (e.name !== 'AbortError') $('dica').textContent = 'Segure o dedo na foto e escolha “Salvar em Fotos”.'; });
+$('fechar').onclick = () => $('folha').hidden = true;
+
+try {
+  motor = new Motor(); motor.aoVoltar = () => { miniaturas(); pede(); };
+  const ro = new ResizeObserver(pede); ro.observe($('palco'));
+  logo.onload = pede; marca();
+  abre('img/exemplo.jpg', () => avisa('Foto de exemplo. Toque em Fotos ou Câmera para usar a sua.', 6000));
+} catch (e) { avisa('Este navegador não abriu o motor de imagem. Atualize o iOS e abra no Safari.', 0); }
+if ('serviceWorker' in navigator && isSecureContext) navigator.serviceWorker.register('sw.js').catch(() => {});
+}
