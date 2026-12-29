@@ -4,9 +4,10 @@ const AJ = [
   ['luz','Luz',-100,100],['temp','Temperatura',-100,100],['grao','Grão',0,100],
   ['haze','Haze',0,100],['hal','Halation',0,100],['vin','Vinheta',0,100]];
 const FORMATOS = [['original','Original',0],['4x5','4:5',4/5],['3x4','3:4',3/4],['9x16','9:16',9/16],['1x1','1:1',1],['16x9','16:9',16/9]];
-const MOLDURAS = [['sem','Sem moldura'],['branca','Moldura branca'],['preta','Moldura preta'],['marca','Assinatura 41']];
+const MOLDURAS = [['sem','Sem moldura'],['branca','Moldura branca'],['preta','Moldura preta'],['marca','41Filmes'],['cam','41cam']];
 const tela = $('tela'), ctx = tela.getContext('2d');
 const logo = new Image(); logo.src = 'img/logo-41filmes.png';
+const nome41 = new Image(); nome41.src = 'img/nome-41cam.png';
 let motor, look = LOOKS[1], sel = 'luz', aba = 'looks', formato = FORMATOS[0], moldura = 'sem', ox = .5, oy = .5, antes = false, pedido = 0, blob = null, nomeArq = '';
 const aj = { forca:100, luz:0, temp:0, ...look.fx };
 const NEUTRO = { forca:0, luz:0, temp:0, grao:0, haze:0, hal:0, vin:0 };
@@ -18,9 +19,9 @@ function corte() {
   const w = a < r ? a / r : 1, h = a < r ? 1 : r / a;
   return [(1 - w) * ox, (1 - h) * oy, w, h];
 }
-function logoCor(cor, w) {
-  const c = document.createElement('canvas'); c.width = Math.max(1, Math.round(w)); c.height = Math.max(1, Math.round(w * 270 / 690));
-  const x = c.getContext('2d'); x.drawImage(logo, 0, 0, c.width, c.height); x.globalCompositeOperation = 'source-in'; x.fillStyle = cor; x.fillRect(0, 0, c.width, c.height); return c;
+function logoCor(cor, w, im) {
+  const c = document.createElement('canvas'); c.width = Math.max(1, Math.round(w)); c.height = Math.max(1, Math.round(w * im.naturalHeight / im.naturalWidth));
+  const x = c.getContext('2d'); x.drawImage(im, 0, 0, c.width, c.height); x.globalCompositeOperation = 'source-in'; x.fillStyle = cor; x.fillRect(0, 0, c.width, c.height); return c;
 }
 // desenha a peça final (foto + moldura + assinatura) com o lado maior da foto em `lado`
 function compor(alvo, x, lado) {
@@ -34,8 +35,9 @@ function compor(alvo, x, lado) {
   alvo.width = w + 2 * b; alvo.height = h + 2 * b;
   if (b) { x.fillStyle = moldura === 'branca' ? '#fff' : '#000'; x.fillRect(0, 0, alvo.width, alvo.height); }
   x.drawImage(g, b, b);
-  if (moldura === 'marca' && logo.complete && logo.naturalWidth) {
-    const lw = Math.min(w, h) * .2, m = Math.min(w, h) * .05, l = logoCor('#fff', lw);
+  const im = moldura === 'marca' ? logo : moldura === 'cam' ? nome41 : null;
+  if (im?.complete && im.naturalWidth) {
+    const lw = Math.min(w, h) * .2, m = Math.min(w, h) * .05, l = logoCor('#fff', lw, im);
     x.globalAlpha = .85; x.drawImage(l, w - l.width - m, h - l.height - m); x.globalAlpha = 1;
   }
 }
@@ -160,7 +162,7 @@ $('fechar').onclick = () => $('folha').hidden = true;
 try {
   motor = new Motor(); motor.aoVoltar = () => { miniaturas(); pede(); };
   const ro = new ResizeObserver(pede); ro.observe($('palco'));
-  logo.onload = pede; marca();
+  logo.onload = nome41.onload = pede; marca();
   banco('readonly', s => s.getAll()).then(rs => { if (rs.length) { LOOKS.push(...rs.filter(r => !LOOKS.some(l => l.id === r.id)).map(lookDe)); montaLooks(); if (motor.fonte) miniaturas(); marca(); } }).catch(() => {});
   abre('img/exemplo.jpg', () => avisa('Foto de exemplo. Toque em Fotos ou Câmera para usar a sua.', 6000));
 } catch (e) { avisa('Este navegador não abriu o motor de imagem. Atualize o iOS e abra no Safari.', 0); }
