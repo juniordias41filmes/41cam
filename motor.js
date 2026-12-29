@@ -10,7 +10,7 @@ const FS = `precision highp float;varying vec2 v;
 uniform sampler2D src,fino,largo;uniform vec4 rect;uniform vec2 px;
 uniform float forca,contraste,pivo,preto,branco,sat,teal,oliva,luzEv,temp,grao,haze,hal,vin;
 uniform vec3 sombra,luz;uniform sampler2D lut;uniform float lutN;
-uniform float flash,nit,asp;uniform vec2 alvo;
+uniform float nit,asp;
 float h(vec2 p){vec3 q=fract(vec3(p.xyx)*.1031);q+=dot(q,q.yzx+33.33);return fract((q.x+q.y)*q.z);}
 float n(vec2 p){vec2 i=floor(p),f=fract(p);f=f*f*(3.-2.*f);
  return mix(mix(h(i),h(i+vec2(1,0)),f.x),mix(h(i+vec2(0,1)),h(i+vec2(1,1)),f.x),f.y)-.5;}
@@ -24,20 +24,14 @@ void main(){
  vec3 s0=texture2D(src,u).rgb;
  if(nit>0.){vec2 e=vec2(1.,asp)*.0011;vec3 md=(texture2D(src,u+vec2(e.x,0.)).rgb+texture2D(src,u-vec2(e.x,0.)).rgb+texture2D(src,u+vec2(0.,e.y)).rgb+texture2D(src,u-vec2(0.,e.y)).rgb)*.25;s0=clamp(s0+(s0-md)*nit,0.,1.);}
  vec3 c=lin(s0),bl=lin(texture2D(largo,u).rgb),bf=lin(texture2D(fino,u).rgb);
- // flash: a luz cai suave a partir do ponto tocado, sem recorte
- vec2 dv=(p-alvo)*vec2(1.,1./asp)/max(1.,1./asp);float qd=exp(-dot(dv,dv)/.13);
  // haze: difusão larga, como filtro de névoa na lente
  c=mix(c,bl,haze*.34)+bl*haze*.16;
  // halation: sangra vermelho em volta das luzes, não dentro delas
  c+=vec3(1.,.22,.05)*L(bf)*hal*1.5*(1.-smoothstep(.35,.95,L(c)));
- if(flash>0.){float k=qd*flash;
-  c*=mix(1.,.66+1.5*qd,flash);
-  c*=mix(vec3(1.),vec3(.9,1.,1.16),k);            // o flash é branco: tira o amarelo de quem está perto
-  c=mix(c,vec3(L(c)),.1*k)+bl*.1*k;}               // e abre a pele com um brilho macio
  c*=pow(2.,luzEv);c*=vec3(1.+temp*.22,1.+temp*.02,1.-temp*.24);
  // ombro suave: altas não estouram
  vec3 x=pow(max(c,0.),vec3(1./2.2));
- x=mix(x,.8+.2*(1.-exp(-(x-.8)/.2)),step(.8,x)*min(1.,flash*2.+haze+hal+abs(luzEv)+abs(temp)));
+ x=mix(x,.8+.2*(1.-exp(-(x-.8)/.2)),step(.8,x)*min(1.,haze+hal+abs(luzEv)+abs(temp)));
  vec3 g=x;
  float az=max(0.,g.b-g.r);g.g+=teal*az*.22;g.b-=teal*az*.2;
  float vd=max(0.,g.g-max(g.r,g.b));g.r+=oliva*vd*.6;g.g-=oliva*vd*.22;
@@ -86,7 +80,7 @@ class Motor {
     gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
     gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1,-1,3,-1,-1,3]), gl.STATIC_DRAW);
     gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
-    this.tSrc = this.tex(); this.tBase = this.tex(); this.alvos = null; this.luts = new Map(); this.alvo ??= [.5, .42];
+    this.tSrc = this.tex(); this.tBase = this.tex(); this.alvos = null; this.luts = new Map();
   }
   tex(w, h) {
     const gl = this.gl, t = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, t);
@@ -100,7 +94,7 @@ class Motor {
     const c = document.createElement('canvas'); c.width = Math.round(W * e); c.height = Math.round(H * e);
     const x = c.getContext('2d'); x.imageSmoothingQuality = 'high'; x.drawImage(img, 0, 0, c.width, c.height);
     if (this.fonte) this.fonte.width = this.fonte.height = 0;
-    this.fonte = c; this.w = c.width; this.h = c.height; this.alvo = [.5, .42]; this.subir();
+    this.fonte = c; this.w = c.width; this.h = c.height; this.subir();
   }
   subir() {
     const gl = this.gl;
@@ -156,8 +150,7 @@ class Motor {
     [this.tSrc, this.alvos[1].t, this.alvos[2].t].forEach((t, i) => { gl.activeTexture(gl.TEXTURE0 + i); gl.bindTexture(gl.TEXTURE_2D, t); });
     gl.activeTexture(gl.TEXTURE3); gl.bindTexture(gl.TEXTURE_2D, look.lut ? this.texLut(look) : this.tSrc);
     gl.uniform1i(u.lut, 3); gl.uniform1f(u.lutN, look.lut ? look.lut.n : 0);
-    gl.uniform1f(u.flash, (aj.flash || 0) / 100); gl.uniform1f(u.nit, (look.nit || 0) * aj.forca / 100);
-    gl.uniform1f(u.asp, this.w / this.h); gl.uniform2f(u.alvo, ...this.alvo);
+    gl.uniform1f(u.nit, (look.nit || 0) * aj.forca / 100); gl.uniform1f(u.asp, this.w / this.h);
     gl.uniform1i(u.src, 0); gl.uniform1i(u.fino, 1); gl.uniform1i(u.largo, 2);
     gl.uniform4f(u.rect, ...rect); gl.uniform2f(u.px, w, h);
     for (const k of ['contraste','pivo','preto','branco','sat','teal','oliva']) gl.uniform1f(u[k], look[k]);

@@ -1,7 +1,7 @@
 {
 const $ = i => document.getElementById(i);
 const AJ = [
-  ['flash','Flash',0,100],['luz','Luz',-100,100],['temp','Temperatura',-100,100],['grao','Grão',0,100],
+  ['luz','Luz',-100,100],['temp','Temperatura',-100,100],['grao','Grão',0,100],
   ['haze','Haze',0,100],['hal','Halation',0,100],['vin','Vinheta',0,100]];
 const FORMATOS = [['original','Original',0],['4x5','4:5',4/5],['3x4','3:4',3/4],['9x16','9:16',9/16],['1x1','1:1',1],['16x9','16:9',16/9]];
 const MOLDURAS = [['sem','Sem moldura'],['branca','Moldura branca'],['preta','Moldura preta'],['marca','41Filmes'],['cam','41cam']];
@@ -10,7 +10,7 @@ const logo = new Image(); logo.src = 'img/logo-41filmes.png';
 const nome41 = new Image(); nome41.src = 'img/nome-41cam.png';
 let luzReal = false, motor, editor, visor = null, vivo = null, look = LOOKS[1], sel = 'luz', aba = 'looks', formato = FORMATOS[0], moldura = 'sem', data = false, quando = null, ox = .5, oy = .5, antes = false, pedido = 0, blob = null, nomeArq = '';
 const aj = { forca:100, luz:0, temp:0, ...look.fx };
-const NEUTRO = { forca:0, luz:0, temp:0, flash:0, grao:0, haze:0, hal:0, vin:0 };
+const NEUTRO = { forca:0, luz:0, temp:0, grao:0, haze:0, hal:0, vin:0 };
 
 const avisa = (t, ms = 2600) => { $('aviso').textContent = t; clearTimeout(avisa.t); if (ms) avisa.t = setTimeout(() => $('aviso').textContent = '', ms); };
 
@@ -78,7 +78,7 @@ const pede = () => { if (!pedido && !vivo) pedido = requestAnimationFrame(pinta)
 function miniaturas() {
   const r = motor.w / motor.h, a = 68 / 80, w = a < r ? a / r : 1, h = a < r ? 1 : r / a;
   LOOKS.forEach((l, i) => {
-    const g = motor.desenhar(l, { ...NEUTRO, forca:100, flash:l.fx.flash, haze:l.fx.haze, hal:l.fx.hal, vin:l.fx.vin }, [(1 - w) / 2, (1 - h) / 2, w, h], 204, 240);
+    const g = motor.desenhar(l, { ...NEUTRO, forca:100, haze:l.fx.haze, hal:l.fx.hal, vin:l.fx.vin }, [(1 - w) / 2, (1 - h) / 2, w, h], 204, 240);
     $('looks').children[i].firstChild.getContext('2d').drawImage(g, 0, 0);
   });
 }
@@ -98,7 +98,7 @@ function marca() {
 const botoes = (id, lista, nome, ao) => lista.forEach(it => { const b = document.createElement('button'); b.textContent = nome(it); b.onclick = () => { ao(it); b.scrollIntoView({ inline:'center', block:'nearest', behavior:'smooth' }); marca(); }; $(id).append(b); });
 function montaLooks() {
   $('looks').replaceChildren();
-  botoes('looks', LOOKS, l => l.nome, l => { look = l; Object.assign(aj, l.fx, { forca:100 }); if (l.id === 'flash') { avisa('Toque na foto para mirar o flash', 3000); if (vivo?.torch) { luzReal = true; $('luz').setAttribute('aria-pressed', true); } } });
+  botoes('looks', LOOKS, l => l.nome, l => { look = l; Object.assign(aj, l.fx, { forca:100 }); });
   [...$('looks').children].forEach(b => { const c = document.createElement('canvas'); c.width = 204; c.height = 240; b.prepend(c); });
   const mais = document.createElement('label'); mais.className = 'mais'; mais.innerHTML = '<i>+</i>Seu LUT<input id="cube" type="file" multiple>';
   mais.querySelector("input").onchange = e => { const fs = [...e.target.files]; e.target.value = ''; poeLuts(fs); };
@@ -106,7 +106,7 @@ function montaLooks() {
 }
 // LUTs do usuário: ficam só neste aparelho (IndexedDB)
 const banco = (modo, f) => new Promise((ok, no) => { const a = indexedDB.open('41cam', 1); a.onupgradeneeded = () => a.result.createObjectStore('luts', { keyPath:'id' }); a.onerror = () => no(a.error); a.onsuccess = () => { const t = a.result.transaction('luts', modo), r = f(t.objectStore('luts')); t.oncomplete = () => { a.result.close(); ok(r.result); }; t.onerror = t.onabort = () => no(t.error); }; });
-const lookDe = r => ({ ...LOOKS[0], id:r.id, nome:r.nome, lut:{ n:r.n, d:r.d }, fx:{ flash:0, grao:0, haze:0, hal:0, vin:0 } });
+const lookDe = r => ({ ...LOOKS[0], id:r.id, nome:r.nome, lut:{ n:r.n, d:r.d }, fx:{ grao:0, haze:0, hal:0, vin:0 } });
 async function poeLuts(fs) {
   let ult = null, ruins = 0, solto = false;
   for (const f of fs) {
@@ -141,24 +141,19 @@ for (const e of ['pointerup','pointercancel','pointerleave']) $('antes').addEven
 $('antes').oncontextmenu = e => e.preventDefault();
 
 let ini = null;
-let toque = null;
-tela.onpointerdown = e => { toque = [e.clientX, e.clientY]; if (formato[2]) { ini = [e.clientX, e.clientY, ox, oy]; tela.setPointerCapture(e.pointerId); } };
+tela.onpointerdown = e => { if (formato[2]) { ini = [e.clientX, e.clientY, ox, oy]; tela.setPointerCapture(e.pointerId); } };
 tela.onpointermove = e => {
   if (!ini) return; const r = corte(), lim = v => Math.min(1, Math.max(0, v));
   if (r[2] < .999) ox = lim(ini[2] - (e.clientX - ini[0]) / tela.clientWidth * r[2] / (1 - r[2]));
   if (r[3] < .999) oy = lim(ini[3] - (e.clientY - ini[1]) / tela.clientHeight * r[3] / (1 - r[3]));
   pede();
 };
-tela.onpointercancel = () => ini = toque = null;
-tela.onpointerup = e => {
-  ini = null; if (!toque || Math.hypot(e.clientX - toque[0], e.clientY - toque[1]) > 8 || !aj.flash) return;
-  const q = tela.getBoundingClientRect(), r = corte(); motor.tocado = true;
-  motor.alvo = [r[0] + (e.clientX - q.x) / q.width * r[2], r[1] + (e.clientY - q.y) / q.height * r[3]]; pede();
-};
+tela.onpointercancel = () => ini = null;
+tela.onpointerup = () => ini = null;
 
 function abre(url, ok) {
   const im = new Image();
-  im.onload = () => { try { fechaVisor(); editor.carregar(im); editor.tocado = false; ox = oy = .5; miniaturas(); marca(); ok?.(); } catch (e) { avisa('Não deu para abrir essa foto. Tente outra.', 5000); } finally { if (url.startsWith('blob:')) URL.revokeObjectURL(url); } };
+  im.onload = () => { try { fechaVisor(); editor.carregar(im); ox = oy = .5; miniaturas(); marca(); ok?.(); } catch (e) { avisa('Não deu para abrir essa foto. Tente outra.', 5000); } finally { if (url.startsWith('blob:')) URL.revokeObjectURL(url); } };
   im.onerror = () => avisa('Não deu para abrir essa foto. Tente outra.', 5000);
   im.src = url;
 }
@@ -194,15 +189,15 @@ $('fechar').onclick = () => $('folha').hidden = true;
 
 // ---- visor: câmera ao vivo com o look aplicado antes do clique ----
 const VF = 'requestVideoFrameCallback' in HTMLVideoElement.prototype;
-let lente = 'environment', abrindo = false;
+let lente = 'environment', abrindo = false, naNativa = false;
 async function abreVisor() {
-  if (abrindo) return; abrindo = true; avisa('Abrindo a câmera…', 0); let fluxo = null;
+  if (abrindo) return; abrindo = true; naNativa = luzReal = false; avisa('Abrindo a câmera…', 0); let fluxo = null;
   try {
     if (!navigator.mediaDevices?.getUserMedia) throw Object.assign(new Error(), { name:'SemCamera' });
     paraFluxo();
     fluxo = await navigator.mediaDevices.getUserMedia({ audio:false, video:{ facingMode:{ ideal:lente }, width:{ ideal:3840 }, height:{ ideal:2160 }, frameRate:{ ideal:30 } } });
     const v = $('video'); v.srcObject = fluxo; await v.play();
-    visor ??= new Motor(); visor.tocado = false; visor.alvo = [.5, .42];
+    visor ??= new Motor();
     const faixa = fluxo.getVideoTracks()[0], cap = faixa.getCapabilities?.() || {};
     vivo = { v, fluxo, faixa, lado:1200, t:0, n:0, mini:0, torch:!!cap.torch, espelho:lente === 'user' };
     motor = visor; antes = false; document.body.classList.add('vivo'); $('luz').hidden = !vivo.torch; $('luz').setAttribute('aria-pressed', luzReal);
@@ -231,20 +226,21 @@ function gira(eu) {
   VF ? eu.v.requestVideoFrameCallback(() => gira(eu)) : requestAnimationFrame(() => gira(eu));
 }
 let clicando = false;
-$('luz').onclick = () => { luzReal = !luzReal; $('luz').setAttribute('aria-pressed', luzReal); };
-$('disparo').onclick = async () => {
+// a luz fica acesa: a exposição assenta e a tela mostra o que vai sair na foto
+$('luz').onclick = () => {
+  const eu = vivo, l = !luzReal; if (!eu) return;
+  eu.faixa.applyConstraints({ advanced:[{ torch:l }] }).then(() => { if (vivo === eu) { luzReal = l; $('luz').setAttribute('aria-pressed', l); } }).catch(() => avisa('O iPhone não liberou a luz. Use o botão Flash.', 4000));
+};
+// flash de verdade só a câmera do iPhone dispara; ao voltar, a foto abre com o look
+$('nativa').onclick = () => { naNativa = true; setTimeout(fechaVisor, 400); };
+$('disparo').onclick = () => {
   const eu = vivo; if (!eu || clicando || !eu.v.videoWidth) return; clicando = true;
-  const lanterna = l => eu.faixa.applyConstraints({ advanced:[{ torch:l }] }).catch(() => {});
   try {
-    if (luzReal && eu.torch) { await lanterna(true); await new Promise(r => setTimeout(r, 450)); }
-    if (vivo !== eu) return;
     const c = document.createElement('canvas'), x = c.getContext('2d'); c.width = eu.v.videoWidth; c.height = eu.v.videoHeight;
     if (eu.espelho) { x.translate(c.width, 0); x.scale(-1, 1); } x.drawImage(eu.v, 0, 0);
-    const mira = visor.tocado ? visor.alvo : null;
-    if (luzReal && eu.torch) await lanterna(false);
     const p = $('pisca'); p.classList.remove('vai'); void p.offsetWidth; p.classList.add('vai');
     const fx = ox, fy = oy;
-    editor.carregar(c); quando = new Date(); editor.tocado = !!mira; if (mira) editor.alvo = mira;
+    editor.carregar(c); quando = new Date();
     fechaVisor(); ox = fx; oy = fy; pede();
   } catch { avisa('Não deu para fotografar. Tente de novo.', 4000); } finally { clicando = false; }
 };
@@ -253,7 +249,7 @@ $('sair').onclick = () => { fechaVisor(); avisa(''); };
 $('virar').onclick = () => { lente = lente === 'user' ? 'environment' : 'user'; abreVisor(); };
 let voltar = false;
 document.addEventListener('visibilitychange', () => {
-  if (document.hidden && vivo) { voltar = true; fechaVisor(); } else if (!document.hidden && voltar) { voltar = false; abreVisor(); }
+  if (document.hidden && vivo) { voltar = !naNativa; fechaVisor(); } else if (!document.hidden && voltar) { voltar = false; abreVisor(); }
 });
 
 try {
