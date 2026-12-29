@@ -32,3 +32,8 @@ nav{display:flex;align-items:center;justify-content:space-between;padding:4px 16
 #folha>div{height:100%;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px}
 #folha img{max-width:100%;min-height:0;flex:0 1 auto;object-fit:contain;-webkit-touch-callout:default;-webkit-user-select:auto;user-select:auto}
 #folha p{margin:0;text-align:center;color:#c8c8c8}
+#tirar{margin-left:auto;margin-right:18px;color:#c8c8c8}
+#looks button{overflow:hidden;text-overflow:ellipsis}
+.mais{position:relative;flex:none;width:68px;font-size:12px;color:#c8c8c8;cursor:pointer}
+.mais i{display:flex;align-items:center;justify-content:center;height:80px;margin-bottom:5px;border:1px solid #5a5a5a;font:400 28px/1 Switzer,sans-serif}
+.mais input{position:absolute;inset:0;width:100%;height:100%;opacity:0;font-size:16px}

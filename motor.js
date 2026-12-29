@@ -9,12 +9,15 @@ void main(){vec3 s=vec3(0.);float w=0.;
 const FS = `precision highp float;varying vec2 v;
 uniform sampler2D src,fino,largo;uniform vec4 rect;uniform vec2 px;
 uniform float forca,contraste,pivo,preto,branco,sat,teal,oliva,luzEv,temp,grao,haze,hal,vin;
-uniform vec3 sombra,luz;
+uniform vec3 sombra,luz;uniform sampler2D lut;uniform float lutN;
 float h(vec2 p){vec3 q=fract(vec3(p.xyx)*.1031);q+=dot(q,q.yzx+33.33);return fract((q.x+q.y)*q.z);}
 float n(vec2 p){vec2 i=floor(p),f=fract(p);f=f*f*(3.-2.*f);
  return mix(mix(h(i),h(i+vec2(1,0)),f.x),mix(h(i+vec2(0,1)),h(i+vec2(1,1)),f.x),f.y)-.5;}
 float L(vec3 c){return dot(c,vec3(.2126,.7152,.0722));}
 vec3 lin(vec3 c){return pow(c,vec3(2.2));}
+// LUT 3D guardado como fatias de azul lado a lado
+vec3 fatia(vec3 c,float b){return texture2D(lut,vec2((b*lutN+c.r*(lutN-1.)+.5)/(lutN*lutN),(c.g*(lutN-1.)+.5)/lutN)).rgb;}
+vec3 cubo(vec3 c){c=clamp(c,0.,1.);float b=c.b*(lutN-1.),k=min(floor(b),lutN-2.);return mix(fatia(c,k),fatia(c,k+1.),b-k);}
 void main(){
  vec2 t=vec2(v.x,1.-v.y),p=rect.xy+t*rect.zw,u=vec2(p.x,1.-p.y);
  vec3 c=lin(texture2D(src,u).rgb),bl=lin(texture2D(largo,u).rgb),bf=lin(texture2D(fino,u).rgb);
@@ -36,6 +39,7 @@ void main(){
  vec3 lo=pivo*pow(g/pivo,vec3(contraste)),hi=1.-(1.-pivo)*pow((1.-g)/(1.-pivo),vec3(contraste));
  g=mix(lo,hi,step(pivo,g));
  g=preto+g*(branco-preto);
+ if(lutN>0.)g=cubo(x);
  x=mix(x,g,forca);
  vec2 q=(t-.5)*1.42;x*=1.-vin*.75*smoothstep(.25,1.15,dot(q,q));
  // grão com tamanho fixo em relação à foto, mais forte nos meios-tons
@@ -73,7 +77,7 @@ class Motor {
     gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
     gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1,-1,3,-1,-1,3]), gl.STATIC_DRAW);
     gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
-    this.tSrc = this.tex(); this.alvos = null;
+    this.tSrc = this.tex(); this.alvos = null; this.luts = new Map();
   }
   tex(w, h) {
     const gl = this.gl, t = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, t);
@@ -109,11 +113,22 @@ class Motor {
     passa(base, tmp, 2.6, 0, 0); passa(tmp.t, largo, 0, 2.6, 0);
     gl.bindFramebuffer(gl.FRAMEBUFFER, null); gl.deleteTexture(base);
   }
+  texLut(l) {
+    if (!this.luts.has(l.id)) {
+      const gl = this.gl, n = l.lut.n, t = this.tex(); this.luts.set(l.id, t);
+      gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGB, n * n, n, 0, gl.RGB, gl.UNSIGNED_BYTE, l.lut.d);
+      gl.pixelStorei(gl.UNPACK_ALIGNMENT, 4);
+    }
+    return this.luts.get(l.id);
+  }
   desenhar(look, aj, rect, w, h) {
     const gl = this.gl, u = this.pCor.u;
     if (this.cv.width !== w || this.cv.height !== h) { this.cv.width = w; this.cv.height = h; }
     gl.viewport(0, 0, w, h); gl.useProgram(this.pCor.p);
     [this.tSrc, this.alvos[1].t, this.alvos[2].t].forEach((t, i) => { gl.activeTexture(gl.TEXTURE0 + i); gl.bindTexture(gl.TEXTURE_2D, t); });
+    gl.activeTexture(gl.TEXTURE3); gl.bindTexture(gl.TEXTURE_2D, look.lut ? this.texLut(look) : this.tSrc);
+    gl.uniform1i(u.lut, 3); gl.uniform1f(u.lutN, look.lut ? look.lut.n : 0);
     gl.uniform1i(u.src, 0); gl.uniform1i(u.fino, 1); gl.uniform1i(u.largo, 2);
     gl.uniform4f(u.rect, ...rect); gl.uniform2f(u.px, w, h);
     for (const k of ['contraste','pivo','preto','branco','sat','teal','oliva']) gl.uniform1f(u[k], look[k]);
@@ -123,4 +138,21 @@ class Motor {
     gl.drawArrays(gl.TRIANGLES, 0, 3);
     return this.cv;
   }
+}
+
+// lê um .cube 3D e devolve { n, d } em 8 bits, no formato de fatias
+function lerCube(txt) {
+  let n = 0, min = [0,0,0], max = [1,1,1]; const v = [];
+  for (const l of txt.split(/\r\n|\r|\n/)) {
+    const p = l.trim().split(/\s+/);
+    if (p[0] === 'LUT_3D_SIZE') n = +p[1];
+    else if (p[0] === 'DOMAIN_MIN') min = p.slice(1, 4).map(Number);
+    else if (p[0] === 'DOMAIN_MAX') max = p.slice(1, 4).map(Number);
+    else if (/^[-+.\d]/.test(p[0]) && p.length >= 3) v.push(+p[0], +p[1], +p[2]);
+  }
+  if (!(n >= 2 && n <= 64) || v.length !== n * n * n * 3 || v.some(Number.isNaN) || min.some(x => x !== 0) || max.some(x => x !== 1)) throw new Error('cube');
+  const d = new Uint8Array(n * n * n * 3);
+  for (let b = 0, i = 0; b < n; b++) for (let g = 0; g < n; g++) for (let r = 0; r < n; r++)
+    for (let c = 0; c < 3; c++) d[(g * n * n + b * n + r) * 3 + c] = Math.round(Math.min(1, Math.max(0, v[i++])) * 255);
+  return { n, d };
 }

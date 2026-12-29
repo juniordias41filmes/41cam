@@ -64,11 +64,41 @@ function marca() {
   const p = (id, f) => [...$(id).children].forEach((b, i) => b.setAttribute('aria-pressed', f(i)));
   p('looks', i => LOOKS[i] === look); p('ajustes', i => AJ[i][0] === sel); p('formatos', i => FORMATOS[i] === formato); p('molduras', i => MOLDURAS[i][0] === moldura);
   document.querySelectorAll('.aba').forEach(b => { b.setAttribute('aria-pressed', b.dataset.p === aba); $('p-' + b.dataset.p).hidden = b.dataset.p !== aba; });
+  $('tirar').hidden = !(look.lut && aba === 'looks');
   regua(); pede();
 }
 const botoes = (id, lista, nome, ao) => lista.forEach(it => { const b = document.createElement('button'); b.textContent = nome(it); b.onclick = () => { ao(it); b.scrollIntoView({ inline:'center', block:'nearest', behavior:'smooth' }); marca(); }; $(id).append(b); });
-botoes('looks', LOOKS, l => l.nome, l => { look = l; Object.assign(aj, l.fx, { forca:100 }); });
-[...$('looks').children].forEach(b => { const c = document.createElement('canvas'); c.width = 204; c.height = 240; b.prepend(c); });
+function montaLooks() {
+  $('looks').replaceChildren();
+  botoes('looks', LOOKS, l => l.nome, l => { look = l; Object.assign(aj, l.fx, { forca:100 }); });
+  [...$('looks').children].forEach(b => { const c = document.createElement('canvas'); c.width = 204; c.height = 240; b.prepend(c); });
+  const mais = document.createElement('label'); mais.className = 'mais'; mais.innerHTML = '<i>+</i>Seu LUT<input id="cube" type="file" multiple>';
+  mais.querySelector("input").onchange = e => { const fs = [...e.target.files]; e.target.value = ''; poeLuts(fs); };
+  $('looks').append(mais);
+}
+// LUTs do usuário: ficam só neste aparelho (IndexedDB)
+const banco = (modo, f) => new Promise((ok, no) => { const a = indexedDB.open('41cam', 1); a.onupgradeneeded = () => a.result.createObjectStore('luts', { keyPath:'id' }); a.onerror = () => no(a.error); a.onsuccess = () => { const t = a.result.transaction('luts', modo), r = f(t.objectStore('luts')); t.oncomplete = () => { a.result.close(); ok(r.result); }; t.onerror = t.onabort = () => no(t.error); }; });
+const lookDe = r => ({ ...LOOKS[0], id:r.id, nome:r.nome, lut:{ n:r.n, d:r.d }, fx:{ grao:0, haze:0, hal:0, vin:0 } });
+async function poeLuts(fs) {
+  let ult = null, ruins = 0, solto = false;
+  for (const f of fs) {
+    try {
+      const nome = f.name.replace(/\.cube$/i, ''), r = { id:'lut:' + nome, nome, ...lerCube(await f.text()) };
+      await banco('readwrite', s => s.put(r)).catch(() => solto = true);
+      ult = lookDe(r); const i = LOOKS.findIndex(l => l.id === r.id);
+      if (i < 0) LOOKS.push(ult); else { LOOKS[i] = ult; motor.luts.delete(r.id); }
+    } catch { ruins++; }
+  }
+  if (ult) { look = ult; Object.assign(aj, ult.fx, { forca:100 }); montaLooks(); miniaturas(); marca(); $('looks').children[LOOKS.indexOf(ult)].scrollIntoView({ inline:'center', block:'nearest' }); }
+  avisa(ruins ? 'Não consegui ler esse arquivo. Escolha um LUT .cube 3D.' : solto ? 'LUT aberto, mas o iPhone não deixou guardar.' : ult ? 'LUT guardado neste aparelho' : '', 4000);
+}
+$('tirar').onclick = async () => {
+  if (!look.lut) return; const id = look.id;
+  try { await banco('readwrite', s => s.delete(id)); } catch { return avisa('Não deu para remover. Tente de novo.', 4000); }
+  LOOKS.splice(LOOKS.findIndex(l => l.id === id), 1); motor.luts.delete(id); look = LOOKS[1]; Object.assign(aj, look.fx, { forca:100 });
+  montaLooks(); miniaturas(); marca(); avisa('LUT removido');
+};
+montaLooks();
 botoes('ajustes', AJ, a => a[1], a => sel = a[0]);
 botoes('formatos', FORMATOS, f => f[1], f => { formato = f; ox = oy = .5; if (f[2]) avisa('Arraste a foto para enquadrar'); });
 botoes('molduras', MOLDURAS, m => m[1], m => moldura = m[0]);
@@ -115,7 +145,7 @@ $('salvar').onclick = () => {
       c.toBlob(r => {
         fim(); c.width = c.height = 0; pede(); if (!r) return avisa('Não deu para salvar. Tente de novo.', 5000);
         blob = r; const d = new Date(), z = n => String(n).padStart(2, '0');
-        nomeArq = `41_${look.id}_${d.getFullYear()}${z(d.getMonth() + 1)}${z(d.getDate())}_${z(d.getHours())}${z(d.getMinutes())}${z(d.getSeconds())}.jpg`;
+        nomeArq = `41_${look.id.replace(/[^\w-]+/g, '-')}_${d.getFullYear()}${z(d.getMonth() + 1)}${z(d.getDate())}_${z(d.getHours())}${z(d.getMinutes())}${z(d.getSeconds())}.jpg`;
         URL.revokeObjectURL($('pronta').src); $('pronta').src = URL.createObjectURL(r);
         const comp = navigator.canShare?.({ files:[new File([r], nomeArq, { type:'image/jpeg' })] });
         $('dica').textContent = tam + (comp ? '. Toque em Salvar e escolha “Salvar Imagem”.' : '. Segure o dedo na foto e escolha “Salvar em Fotos”.');
@@ -131,6 +161,7 @@ try {
   motor = new Motor(); motor.aoVoltar = () => { miniaturas(); pede(); };
   const ro = new ResizeObserver(pede); ro.observe($('palco'));
   logo.onload = pede; marca();
+  banco('readonly', s => s.getAll()).then(rs => { if (rs.length) { LOOKS.push(...rs.filter(r => !LOOKS.some(l => l.id === r.id)).map(lookDe)); montaLooks(); if (motor.fonte) miniaturas(); marca(); } }).catch(() => {});
   abre('img/exemplo.jpg', () => avisa('Foto de exemplo. Toque em Fotos ou Câmera para usar a sua.', 6000));
 } catch (e) { avisa('Este navegador não abriu o motor de imagem. Atualize o iOS e abra no Safari.', 0); }
 if ('serviceWorker' in navigator && isSecureContext) navigator.serviceWorker.register('sw.js').catch(() => {});
