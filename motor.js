@@ -10,10 +10,7 @@ const FS = `precision highp float;varying vec2 v;
 uniform sampler2D src,fino,largo;uniform vec4 rect;uniform vec2 px;
 uniform float forca,contraste,pivo,preto,branco,sat,teal,oliva,luzEv,temp,grao,haze,hal,vin;
 uniform vec3 sombra,luz;uniform sampler2D lut;uniform float lutN;
-uniform float nit,asp;
-float h(vec2 p){vec3 q=fract(vec3(p.xyx)*.1031);q+=dot(q,q.yzx+33.33);return fract((q.x+q.y)*q.z);}
-float n(vec2 p){vec2 i=floor(p),f=fract(p);f=f*f*(3.-2.*f);
- return mix(mix(h(i),h(i+vec2(1,0)),f.x),mix(h(i+vec2(0,1)),h(i+vec2(1,1)),f.x),f.y)-.5;}
+uniform float nit,asp,suave,gN;uniform sampler2D tGrao;uniform vec2 sem;
 float L(vec3 c){return dot(c,vec3(.2126,.7152,.0722));}
 vec3 lin(vec3 c){return pow(c,vec3(2.2));}
 // LUT 3D guardado como fatias de azul lado a lado
@@ -22,6 +19,8 @@ vec3 cubo(vec3 c){c=clamp(c,0.,1.);float b=c.b*(lutN-1.),k=min(floor(b),lutN-2.)
 void main(){
  vec2 t=vec2(v.x,1.-v.y),p=rect.xy+t*rect.zw,u=vec2(p.x,1.-p.y);
  vec3 s0=texture2D(src,u).rgb;
+ if(suave>0.){vec2 e=suave*(asp>1.?vec2(1.,asp):vec2(1./asp,1.));vec3 s=s0*1.2;float w=1.2;
+  for(int i=0;i<12;i++){float f=float(i),r=i<6?1.:2.,a=f*1.0472+(i<6?0.:.5236),k=i<6?.8:.28;s+=texture2D(src,u+vec2(cos(a),sin(a))*e*r).rgb*k;w+=k;}s0=s/w;}
  if(nit>0.){vec2 e=vec2(1.,asp)*.0011;vec3 md=(texture2D(src,u+vec2(e.x,0.)).rgb+texture2D(src,u-vec2(e.x,0.)).rgb+texture2D(src,u+vec2(0.,e.y)).rgb+texture2D(src,u-vec2(0.,e.y)).rgb)*.25;s0=clamp(s0+(s0-md)*nit,0.,1.);}
  vec3 c=lin(s0),bl=lin(texture2D(largo,u).rgb),bf=lin(texture2D(fino,u).rgb);
  // haze: difusão larga, como filtro de névoa na lente
@@ -45,11 +44,29 @@ void main(){
  if(lutN>0.)g=cubo(x);
  x=mix(x,g,forca);
  vec2 q=(t-.5)*1.42;x*=1.-vin*.75*smoothstep(.25,1.15,dot(q,q));
- // grão com tamanho fixo em relação à foto, mais forte nos meios-tons
- vec2 gp=v*px/max(px.x,px.y)*1500.;float a=L(x);
- float gr=n(gp)*.7+n(gp*.52+71.)*.6;
- x+=(gr+.25*vec3(n(gp+13.),n(gp+37.),n(gp+59.))*step(.01,sat))*grao*.2*(.35+2.6*a*(1.-a));
+ // grão de filme: duas leituras da textura em ângulos diferentes, para não repetir desenho
+ if(grao>0.){vec2 gp=v*px/max(px.x,px.y)*gN/512.;
+  vec4 g1=texture2D(tGrao,gp+sem)-.5,g2=texture2D(tGrao,vec2(gp.x*.61-gp.y*.79,gp.x*.79+gp.y*.61)+sem.yx+.37)-.5;vec4 gr=(g1+g2)*4.42;
+  float a=pow(clamp(L(x),0.,1.),.85);vec3 cor=vec3(gr.a)*.95+gr.rgb*vec3(.15,.12,.2)*step(.01,sat);
+  x+=cor*grao*(.12+3.1*a*(1.-a))*.115;}
  gl_FragColor=vec4(clamp(x,0.,1.),1.);}`;
+
+// textura de grão: ruído gaussiano com leve aglomeração, sem emenda. RGB: camadas de cor; A: comum às três
+let grao512 = null;
+function texturaGrao() {
+  if (grao512) return grao512;
+  const N = 512, K = [-2,-1,0,1,2].map(i => Math.exp(-i * i / 1.5)), d = grao512 = new Uint8Array(N * N * 4); let a = new Float32Array(N * N), b = new Float32Array(N * N);
+  for (let c = 0; c < 4; c++) {
+    for (let i = 0; i < a.length; i++) a[i] = Math.sqrt(-2 * Math.log(1 - Math.random())) * Math.cos(6.2831853 * Math.random());
+    for (const eixo of [0, 1]) {
+      for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) { let s = 0; for (let k = -2; k <= 2; k++) s += K[k + 2] * (eixo ? a[(y + k & 511) * N + x] : a[y * N + (x + k & 511)]); b[y * N + x] = s; }
+      [a, b] = [b, a];
+    }
+    let v = 0; for (const x of a) v += x * x; v = .16 / Math.sqrt(v / a.length);
+    for (let i = 0; i < a.length; i++) d[i * 4 + c] = Math.max(0, Math.min(255, 127.5 + a[i] * v * 255));
+  }
+  return d;
+}
 
 class Motor {
   constructor() {
@@ -80,6 +97,9 @@ class Motor {
     gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
     gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1,-1,3,-1,-1,3]), gl.STATIC_DRAW);
     gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
+    this.tGrao = this.tex(); gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 512, 512, 0, gl.RGBA, gl.UNSIGNED_BYTE, texturaGrao());
+    gl.generateMipmap(gl.TEXTURE_2D); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.REPEAT); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.REPEAT); this.sem = [.2, .6];
     this.tSrc = this.tex(); this.tBase = this.tex(); this.alvos = null; this.luts = new Map();
   }
   tex(w, h) {
@@ -94,7 +114,7 @@ class Motor {
     const c = document.createElement('canvas'); c.width = Math.round(W * e); c.height = Math.round(H * e);
     const x = c.getContext('2d'); x.imageSmoothingQuality = 'high'; x.drawImage(img, 0, 0, c.width, c.height);
     if (this.fonte) this.fonte.width = this.fonte.height = 0;
-    this.fonte = c; this.w = c.width; this.h = c.height; this.subir();
+    this.fonte = c; this.w = c.width; this.h = c.height; this.sem = [Math.random(), Math.random()]; this.subir();
   }
   subir() {
     const gl = this.gl;
@@ -132,7 +152,7 @@ class Motor {
     if (c.width !== w || c.height !== h) { c.width = w; c.height = h; p.width = bw; p.height = bh; }
     const x = c.getContext('2d'); x.setTransform(espelho ? -1 : 1, 0, 0, 1, espelho ? w : 0, 0); x.drawImage(v, 0, 0, w, h);
     p.getContext('2d').drawImage(c, 0, 0, bw, bh);
-    this.fonte = c; this.w = w; this.h = h; this.desfocar(p, bw, bh); return true;
+    this.fonte = c; this.w = w; this.h = h; this.sem = [Math.random(), Math.random()]; this.desfocar(p, bw, bh); return true;
   }
   texLut(l) {
     if (!this.luts.has(l.id)) {
@@ -156,7 +176,10 @@ class Motor {
     for (const k of ['contraste','pivo','preto','branco','sat','teal','oliva']) gl.uniform1f(u[k], look[k]);
     gl.uniform3f(u.sombra, ...look.sombra); gl.uniform3f(u.luz, ...look.luz);
     gl.uniform1f(u.forca, aj.forca / 100); gl.uniform1f(u.luzEv, aj.luz / 60); gl.uniform1f(u.temp, aj.temp / 100);
-    for (const k of ['grao','haze','hal','vin']) gl.uniform1f(u[k], aj[k] / 100);
+    const f = FILMES.find(x => x.id === aj.filme) || FILMES[0];
+    gl.activeTexture(gl.TEXTURE4); gl.bindTexture(gl.TEXTURE_2D, this.tGrao); gl.uniform1i(u.tGrao, 4);
+    gl.uniform1f(u.suave, f.suave); gl.uniform1f(u.gN, f.mm * 225 * (aj.zoom || 1)); gl.uniform2f(u.sem, ...this.sem); gl.uniform1f(u.grao, f.amp * aj.grao / 50);
+    for (const k of ['haze','hal','vin']) gl.uniform1f(u[k], aj[k] / 100);
     gl.drawArrays(gl.TRIANGLES, 0, 3);
     return this.cv;
   }

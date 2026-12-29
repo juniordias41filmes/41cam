@@ -1,7 +1,7 @@
 {
 const $ = i => document.getElementById(i);
 const AJ = [
-  ['luz','Luz',-100,100],['temp','Temperatura',-100,100],['grao','Grão',0,100],
+  ['luz','Luz',-100,100],['temp','Temperatura',-100,100],
   ['haze','Haze',0,100],['hal','Halation',0,100],['vin','Vinheta',0,100]];
 const FORMATOS = [['original','Original',0],['4x5','4:5',4/5],['3x4','3:4',3/4],['9x16','9:16',9/16],['1x1','1:1',1],['16x9','16:9',16/9]];
 const MOLDURAS = [['sem','Sem moldura'],['branca','Moldura branca'],['preta','Moldura preta'],['marca','41Filmes'],['cam','41cam']];
@@ -10,8 +10,11 @@ const logo = new Image(); logo.src = 'img/logo-41filmes.png';
 const nome41 = new Image(); nome41.src = 'img/nome-41cam.png';
 let luzReal = false, motor, editor, visor = null, vivo = null, look = LOOKS[1], sel = 'luz', aba = 'looks', formato = FORMATOS[0], moldura = 'sem', data = false, quando = null, ox = .5, oy = .5, antes = false, pedido = 0, blob = null, nomeArq = '';
 const aj = { forca:100, luz:0, temp:0, ...look.fx };
-const NEUTRO = { forca:0, luz:0, temp:0, grao:0, haze:0, hal:0, vin:0 };
+const NEUTRO = { filme:'limpo', forca:0, luz:0, temp:0, grao:0, haze:0, hal:0, vin:0 };
 
+// filme escolhido à mão fica quando o look muda; até lá, vale o filme do look
+let filmeFixo = false;
+const usaLook = l => { const { filme, grao } = aj; look = l; Object.assign(aj, l.fx, { forca:100 }); if (filmeFixo) Object.assign(aj, { filme, grao }); };
 const avisa = (t, ms = 2600) => { $('aviso').textContent = t; clearTimeout(avisa.t); if (ms) avisa.t = setTimeout(() => $('aviso').textContent = '', ms); };
 
 function corte() {
@@ -82,25 +85,30 @@ const pede = () => { if (!pedido && !vivo) pedido = requestAnimationFrame(pinta)
 function miniaturas() {
   if (!motor?.fonte) return;
   const r = motor.w / motor.h, a = 68 / 80, w = a < r ? a / r : 1, h = a < r ? 1 : r / a;
+  // filmes: recorte ampliado da própria foto, para o grão aparecer
+  if (aba === 'filme') { const z = .42; return FILMES.forEach((f, i) => {
+    const g = motor.desenhar(look, { ...aj, filme:f.id, grao:f.id === aj.filme ? aj.grao : 50, zoom:z }, [(1 - w * z) / 2, (1 - h * z) * .36, w * z, h * z], 204, 240);
+    $('filmes').children[i].firstChild.getContext('2d').drawImage(g, 0, 0);
+  }); }
   LOOKS.forEach((l, i) => {
     const g = motor.desenhar(l, { ...NEUTRO, forca:100, haze:l.fx.haze, hal:l.fx.hal, vin:l.fx.vin }, [(1 - w) / 2, (1 - h) / 2, w, h], 204, 240);
     $('looks').children[i].firstChild.getContext('2d').drawImage(g, 0, 0);
   });
 }
-const PX = 3, padrao = k => k === 'forca' ? 100 : look.fx[k] ?? 0;
+const PX = 3, padrao = k => k === 'forca' ? 100 : k === 'grao' && filmeFixo ? 50 : look.fx[k] ?? 0;
 function ponteiro() {
   const v = $('valor'), k = v.dataset.k; $('num').textContent = aj[k]; $('escala').style.transform = `translateX(${-(aj[k] - v.min) * PX}px)`;
   AJ.forEach((x, i) => { const b = $('ajustes').children[i]; b.firstChild.textContent = aj[x[0]]; b.classList.toggle('mudou', aj[x[0]] !== 0); });
 }
 function regua() {
-  const f = aba === 'looks' ? ['forca','Intensidade',0,100] : AJ.find(a => a[0] === sel);
-  $('regua').style.visibility = aba === 'formato' || (aba === 'looks' && look.id === 'original') ? 'hidden' : '';
+  const f = aba === 'looks' ? ['forca','Intensidade',0,100] : aba === 'filme' ? ['grao','Grão',0,100] : AJ.find(a => a[0] === sel);
+  $('regua').style.visibility = aba === 'formato' || (aba === 'looks' && look.id === 'original') || (aba === 'filme' && aj.filme === 'limpo') ? 'hidden' : '';
   $('nome').textContent = f[1]; const v = $('valor'); v.min = f[2]; v.max = f[3]; v.value = aj[f[0]]; v.dataset.k = f[0];
   $('regua').classList.toggle('so', aba === 'ajustes'); $('escala').style.width = (f[3] - f[2]) * PX + 'px'; $('zero').style.left = (padrao(f[0]) - f[2]) * PX + 'px'; ponteiro();
 }
 function marca() {
   const p = (id, f) => [...$(id).children].forEach((b, i) => b.setAttribute('aria-pressed', f(i)));
-  p('looks', i => LOOKS[i] === look); p('ajustes', i => AJ[i][0] === sel); p('formatos', i => FORMATOS[i] === formato); p('molduras', i => MOLDURAS[i][0] === moldura);
+  p('looks', i => LOOKS[i] === look); p('filmes', i => FILMES[i].id === aj.filme); p('ajustes', i => AJ[i][0] === sel); p('formatos', i => FORMATOS[i] === formato); p('molduras', i => MOLDURAS[i][0] === moldura);
   document.querySelectorAll('.aba').forEach(b => { b.setAttribute('aria-pressed', b.dataset.p === aba); $('p-' + b.dataset.p).hidden = b.dataset.p !== aba; });
   $('tirar').hidden = !(look.lut && aba === 'looks');
   $('data').setAttribute('aria-pressed', data);
@@ -110,7 +118,7 @@ function marca() {
 const botoes = (id, lista, nome, ao) => lista.forEach(it => { const b = document.createElement('button'); b.textContent = nome(it); b.onclick = () => { ao(it); b.scrollIntoView({ inline:'center', block:'nearest', behavior:'smooth' }); marca(); }; $(id).append(b); });
 function montaLooks() {
   $('looks').replaceChildren();
-  botoes('looks', LOOKS, l => l.nome, l => { look = l; Object.assign(aj, l.fx, { forca:100 }); titulo(l.nome); });
+  botoes('looks', LOOKS, l => l.nome, l => { usaLook(l); titulo(l.nome); });
   [...$('looks').children].forEach(b => { const c = document.createElement('canvas'); c.width = 204; c.height = 240; b.prepend(c); });
   const mais = document.createElement('label'); mais.className = 'mais'; mais.innerHTML = '<i>+</i>Seu LUT<input id="cube" type="file" multiple>';
   mais.querySelector("input").onchange = e => { const fs = [...e.target.files]; e.target.value = ''; poeLuts(fs); };
@@ -118,7 +126,7 @@ function montaLooks() {
 }
 // LUTs do usuário: ficam só neste aparelho (IndexedDB)
 const banco = (modo, f) => new Promise((ok, no) => { const a = indexedDB.open('41cam', 1); a.onupgradeneeded = () => a.result.createObjectStore('luts', { keyPath:'id' }); a.onerror = () => no(a.error); a.onsuccess = () => { const t = a.result.transaction('luts', modo), r = f(t.objectStore('luts')); t.oncomplete = () => { a.result.close(); ok(r.result); }; t.onerror = t.onabort = () => no(t.error); }; });
-const lookDe = r => ({ ...LOOKS[0], id:r.id, nome:r.nome, lut:{ n:r.n, d:r.d }, fx:{ grao:0, haze:0, hal:0, vin:0 } });
+const lookDe = r => ({ ...LOOKS[0], id:r.id, nome:r.nome, lut:{ n:r.n, d:r.d }, fx:{ filme:'limpo', grao:0, haze:0, hal:0, vin:0 } });
 async function poeLuts(fs) {
   let ult = null, ruins = 0, solto = false;
   for (const f of fs) {
@@ -129,22 +137,24 @@ async function poeLuts(fs) {
       if (i < 0) LOOKS.push(ult); else { LOOKS[i] = ult; editor.luts.delete(r.id); visor?.luts.delete(r.id); }
     } catch { ruins++; }
   }
-  if (ult) { look = ult; Object.assign(aj, ult.fx, { forca:100 }); montaLooks(); miniaturas(); marca(); $('looks').children[LOOKS.indexOf(ult)].scrollIntoView({ inline:'center', block:'nearest' }); }
+  if (ult) { usaLook(ult); montaLooks(); miniaturas(); marca(); $('looks').children[LOOKS.indexOf(ult)].scrollIntoView({ inline:'center', block:'nearest' }); }
   avisa(ruins ? 'Não consegui ler esse arquivo. Escolha um LUT .cube 3D.' : solto ? 'LUT aberto, mas o iPhone não deixou guardar.' : ult ? 'LUT guardado neste aparelho' : '', 4000);
 }
 $('tirar').onclick = async () => {
   if (!look.lut) return; const id = look.id;
   try { await banco('readwrite', s => s.delete(id)); } catch { return avisa('Não deu para remover. Tente de novo.', 4000); }
-  LOOKS.splice(LOOKS.findIndex(l => l.id === id), 1); editor.luts.delete(id); visor?.luts.delete(id); look = LOOKS[1]; Object.assign(aj, look.fx, { forca:100 });
+  LOOKS.splice(LOOKS.findIndex(l => l.id === id), 1); editor.luts.delete(id); visor?.luts.delete(id); usaLook(LOOKS[1]);
   montaLooks(); miniaturas(); marca(); avisa('LUT removido');
 };
 montaLooks();
+botoes('filmes', FILMES, f => f.nome, f => { filmeFixo = true; aj.filme = f.id; aj.grao = f.mm ? 50 : 0; titulo(f.nome); });
+[...$('filmes').children].forEach(b => { const c = document.createElement('canvas'); c.width = 204; c.height = 240; b.prepend(c); });
 botoes('ajustes', AJ, a => a[1], a => sel = a[0]);
 [...$('ajustes').children].forEach(b => b.prepend(document.createElement('b')));
 botoes('formatos', FORMATOS, f => f[1], f => { formato = f; ox = oy = .5; if (f[2]) avisa('Arraste a foto para enquadrar'); });
 [...$('formatos').children].forEach((b, i) => { const r = FORMATOS[i][2] || .75, q = document.createElement('i'); q.style.cssText = r > 1 ? `width:26px;height:${26 / r}px` : `height:26px;width:${26 * r}px`; if (!FORMATOS[i][2]) q.style.borderStyle = 'dashed'; b.prepend(q); });
 botoes('molduras', MOLDURAS, m => m[1], m => moldura = m[0]);
-document.querySelectorAll('.aba').forEach(b => b.onclick = () => { aba = b.dataset.p; avisa(''); marca(); });
+document.querySelectorAll('.aba').forEach(b => b.onclick = () => { aba = b.dataset.p; avisa(''); marca(); miniaturas(); });
 
 const poe = v => { const r = $('valor'), k = r.dataset.k; aj[k] = Math.round(Math.min(+r.max, Math.max(+r.min, v))); r.value = aj[k]; ponteiro(); pede(); };
 $('valor').oninput = e => poe(+e.target.value);
@@ -177,7 +187,9 @@ tela.onpointermove = e => {
 const solta = e => {
   clearTimeout(espera); const g = ini; ini = null; if (!g) return; if (g[5]) return ver(false)();
   const dx = e.clientX - g[0]; if (e.type !== 'pointerup' || formato[2] || Math.abs(dx) < 45 || Math.abs(dx) < Math.abs(e.clientY - g[1]) * 1.5) return;
-  const n = LOOKS.indexOf(look) + (dx < 0 ? 1 : -1); if (LOOKS[n]) $('looks').children[n].click();
+  const d = dx < 0 ? 1 : -1;
+  if (aba === 'filme') return FILMES[FILMES.findIndex(f => f.id === aj.filme) + d] && $('filmes').children[FILMES.findIndex(f => f.id === aj.filme) + d].click();
+  const n = LOOKS.indexOf(look) + d; if (LOOKS[n]) $('looks').children[n].click();
 };
 tela.onpointerup = tela.onpointercancel = solta;
 
@@ -229,7 +241,7 @@ $('salvar').onclick = () => {
         nomeArq = `41_${look.id.replace(/[^\w-]+/g, '-')}_${d.getFullYear()}${z(d.getMonth() + 1)}${z(d.getDate())}_${z(d.getHours())}${z(d.getMinutes())}${z(d.getSeconds())}.jpg`;
         URL.revokeObjectURL($('pronta').src); $('pronta').src = URL.createObjectURL(r);
         const comp = navigator.canShare?.({ files:[new File([r], nomeArq, { type:'image/jpeg' })] });
-        $('feito').textContent = look.nome; $('dica').textContent = tam + (comp ? '. Toque em Salvar e escolha “Salvar Imagem”.' : '. Segure o dedo na foto e escolha “Salvar em Fotos”.');
+        $('feito').textContent = look.nome; $('dica').textContent = (aj.filme === 'limpo' ? '' : FILMES.find(f => f.id === aj.filme).nome + ', ') + tam + (comp ? '. Toque em Salvar e escolha “Salvar Imagem”.' : '. Segure o dedo na foto e escolha “Salvar em Fotos”.');
         $('enviar').textContent = comp ? 'Salvar no iPhone' : 'Baixar arquivo'; $('folha').hidden = false;
         $('pronta').decode().catch(() => {}).then(() => revela('veu2', '#d8d0c2', $('pronta')));
       }, 'image/jpeg', .95);
@@ -253,7 +265,7 @@ async function abreVisor() {
     visor ??= new Motor();
     const faixa = fluxo.getVideoTracks()[0], cap = faixa.getCapabilities?.() || {};
     vivo = { v, fluxo, faixa, lado:1200, t:0, n:0, mini:0, torch:!!cap.torch, espelho:lente === 'user' };
-    motor = visor; antes = false; aba = 'looks'; document.body.classList.remove('vazio'); document.body.classList.add('vivo'); $('sair').hidden = !editor.fonte; $('disparo').setAttribute('aria-label', 'Fotografar'); $('luz').hidden = !vivo.torch; $('luz').setAttribute('aria-pressed', luzReal);
+    motor = visor; antes = false; aba = aba === 'filme' ? aba : 'looks'; document.body.classList.remove('vazio'); document.body.classList.add('vivo'); $('sair').hidden = !editor.fonte; $('disparo').setAttribute('aria-label', 'Fotografar'); $('luz').hidden = !vivo.torch; $('luz').setAttribute('aria-pressed', luzReal);
     faixa.onended = () => { if (vivo?.faixa === faixa) { fechaVisor(); avisa('A câmera foi interrompida. Toque em Câmera para voltar.', 5000); } };
     dica('passar', 'Passe o dedo na tela para trocar o look'); marca(); gira(vivo);
   } catch (e) {
