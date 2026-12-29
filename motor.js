@@ -92,7 +92,7 @@ class Motor {
     gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
     gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1,-1,3,-1,-1,3]), gl.STATIC_DRAW);
     gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
-    this.tSrc = this.tex(); this.alvos = null; this.luts = new Map(); this.tMasc = this.tex(1, 1); if (this.masc) this.porMascara(this.masc); else this.alvo ??= [.5, .42];
+    this.tSrc = this.tex(); this.tBase = this.tex(); this.alvos = null; this.luts = new Map(); this.tMasc = this.tex(1, 1); if (this.masc) this.porMascara(this.masc); else this.alvo ??= [.5, .42];
   }
   tex(w, h) {
     const gl = this.gl, t = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, t);
@@ -114,19 +114,37 @@ class Motor {
     let m = this.fonte;
     const alvo = 420 / Math.max(this.w, this.h), bw = Math.max(1, Math.round(this.w * alvo)), bh = Math.max(1, Math.round(this.h * alvo));
     while (m.width > bw * 2) { const c = document.createElement('canvas'); c.width = m.width >> 1; c.height = Math.max(1, m.height >> 1); c.getContext('2d').drawImage(m, 0, 0, c.width, c.height); m = c; }
-    gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, true);
+    this.desfocar(m, bw, bh);
+  }
+  // sobe foto e base e calcula os dois desfoques; reaproveita as texturas quando o tamanho não muda
+  desfocar(m, bw, bh) {
+    const gl = this.gl;
+    gl.activeTexture(gl.TEXTURE0); gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, true);
     const poe = (t, c) => { gl.bindTexture(gl.TEXTURE_2D, t); gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, c); };
-    poe(this.tSrc, this.fonte);
-    const base = this.tex(); poe(base, m);
+    poe(this.tSrc, this.fonte); poe(this.tBase, m);
     gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
-    this.alvos?.forEach(a => { gl.deleteTexture(a.t); gl.deleteFramebuffer(a.f); });
-    this.alvos = [0,1,2].map(() => { const t = this.tex(bw, bh), f = gl.createFramebuffer(); gl.bindFramebuffer(gl.FRAMEBUFFER, f); gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, t, 0); return { t, f }; });
-    gl.useProgram(this.pBlur.p); gl.viewport(0, 0, bw, bh); gl.activeTexture(gl.TEXTURE0); gl.uniform1i(this.pBlur.u.t, 0);
+    if (!this.alvos || this.bw !== bw || this.bh !== bh) {
+      this.alvos?.forEach(a => { gl.deleteTexture(a.t); gl.deleteFramebuffer(a.f); });
+      this.alvos = [0,1,2].map(() => { const t = this.tex(bw, bh), f = gl.createFramebuffer(); gl.bindFramebuffer(gl.FRAMEBUFFER, f); gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, t, 0); return { t, f }; });
+      this.bw = bw; this.bh = bh;
+    }
+    gl.useProgram(this.pBlur.p); gl.viewport(0, 0, bw, bh); gl.uniform1i(this.pBlur.u.t, 0);
     const passa = (de, para, dx, dy, corte) => { gl.bindFramebuffer(gl.FRAMEBUFFER, para.f); gl.bindTexture(gl.TEXTURE_2D, de); gl.uniform2f(this.pBlur.u.d, dx / bw, dy / bh); gl.uniform1f(this.pBlur.u.corte, corte); gl.drawArrays(gl.TRIANGLES, 0, 3); };
-    const [tmp, fino, largo] = this.alvos;
-    passa(base, tmp, .55, 0, .72); passa(tmp.t, fino, 0, .55, 0);
-    passa(base, tmp, 2.6, 0, 0); passa(tmp.t, largo, 0, 2.6, 0);
-    gl.bindFramebuffer(gl.FRAMEBUFFER, null); gl.deleteTexture(base);
+    // passos proporcionais: o mesmo desfoque na foto e no visor, que usa base menor
+    const [tmp, fino, largo] = this.alvos, k = Math.max(bw, bh) / 420;
+    passa(this.tBase, tmp, .55 * k, 0, .72); passa(tmp.t, fino, 0, .55 * k, 0);
+    passa(this.tBase, tmp, 2.6 * k, 0, 0); passa(tmp.t, largo, 0, 2.6 * k, 0);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+  }
+  // quadro ao vivo da câmera
+  quadro(v, espelho) {
+    const W = v.videoWidth, H = v.videoHeight; if (!W || this.morto) return false;
+    const e = Math.min(1, 1280 / Math.max(W, H)), w = Math.round(W * e), h = Math.round(H * e), b = 280 / Math.max(w, h), bw = Math.round(w * b), bh = Math.round(h * b);
+    const c = this.vc ??= document.createElement('canvas'), p = this.vb ??= document.createElement('canvas');
+    if (c.width !== w || c.height !== h) { c.width = w; c.height = h; p.width = bw; p.height = bh; }
+    const x = c.getContext('2d'); x.setTransform(espelho ? -1 : 1, 0, 0, 1, espelho ? w : 0, 0); x.drawImage(v, 0, 0, w, h);
+    p.getContext('2d').drawImage(c, 0, 0, bw, bh);
+    this.fonte = c; this.w = w; this.h = h; this.desfocar(p, bw, bh); return true;
   }
   // máscara da pessoa: { d: Uint8Array, w, h } de cima para baixo
   porMascara(m) {

@@ -8,7 +8,7 @@ const MOLDURAS = [['sem','Sem moldura'],['branca','Moldura branca'],['preta','Mo
 const tela = $('tela'), ctx = tela.getContext('2d');
 const logo = new Image(); logo.src = 'img/logo-41filmes.png';
 const nome41 = new Image(); nome41.src = 'img/nome-41cam.png';
-let motor, look = LOOKS[1], sel = 'luz', aba = 'looks', formato = FORMATOS[0], moldura = 'sem', data = false, quando = null, ox = .5, oy = .5, antes = false, pedido = 0, blob = null, nomeArq = '';
+let motor, editor, visor = null, vivo = null, look = LOOKS[1], sel = 'luz', aba = 'looks', formato = FORMATOS[0], moldura = 'sem', data = false, quando = null, ox = .5, oy = .5, antes = false, pedido = 0, blob = null, nomeArq = '';
 const aj = { forca:100, luz:0, temp:0, ...look.fx };
 const NEUTRO = { forca:0, luz:0, temp:0, flash:0, arr:0, grao:0, haze:0, hal:0, vin:0 };
 
@@ -69,29 +69,35 @@ async function dataDaFoto(f) {
 // acha a pessoa na foto, no próprio aparelho; sem isso o flash vale pelo ponto tocado
 const MP = 'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14';
 let seg = null, vez = 0, feita = -1;
+const segmentador = () => seg ??= (async () => { const { ImageSegmenter, FilesetResolver } = await import(MP + '/vision_bundle.mjs'); return ImageSegmenter.createFromOptions(await FilesetResolver.forVisionTasks(MP + '/wasm'), { baseOptions:{ modelAssetPath:'https://storage.googleapis.com/mediapipe-models/image_segmenter/selfie_segmenter/float16/latest/selfie_segmenter.tflite', delegate:'CPU' }, runningMode:'IMAGE', outputConfidenceMasks:true, outputCategoryMask:false }); })().catch(e => { seg = null; throw e; });
+// máscara da imagem que está no motor; null quando não há ninguém
+function mascara(s, m0, lado) {
+  const e = lado / Math.max(m0.w, m0.h), c = mascara.c ??= document.createElement('canvas'); c.width = Math.round(m0.w * e); c.height = Math.round(m0.h * e); c.getContext('2d').drawImage(m0.fonte, 0, 0, c.width, c.height);
+  const r = s.segment(c), m = r.confidenceMasks.at(-1), a = m.getAsFloat32Array(), w = m.width, h = m.height, d = new Uint8Array(a.length); let n = 0, sx = 0, topo = h;
+  for (let i = 0; i < a.length; i++) { d[i] = a[i] * 255; if (a[i] > .75) { n++; sx += i % w; topo = Math.min(topo, i / w | 0); } }
+  r.close();
+  return n > a.length * .015 ? { d, w, h, alvo:[sx / n / w, Math.min(.9, topo / h + .12)] } : null;
+}
 async function acharPessoa() {
+  if (vivo) return pessoaAoVivo();
   if (feita === vez || !motor?.fonte) return; const v = feita = vez;
   try {
     avisa('Acertando o flash…', 0);
-    seg ??= (async () => { const { ImageSegmenter, FilesetResolver } = await import(MP + '/vision_bundle.mjs'); return ImageSegmenter.createFromOptions(await FilesetResolver.forVisionTasks(MP + '/wasm'), { baseOptions:{ modelAssetPath:'https://storage.googleapis.com/mediapipe-models/image_segmenter/selfie_segmenter/float16/latest/selfie_segmenter.tflite', delegate:'CPU' }, runningMode:'IMAGE', outputConfidenceMasks:true, outputCategoryMask:false }); })();
-    const s = await seg; if (v !== vez) return;
-    const e = 512 / Math.max(motor.w, motor.h), c = document.createElement('canvas'); c.width = Math.round(motor.w * e); c.height = Math.round(motor.h * e); c.getContext('2d').drawImage(motor.fonte, 0, 0, c.width, c.height);
-    const r = s.segment(c), m = r.confidenceMasks.at(-1), a = m.getAsFloat32Array(), d = new Uint8Array(a.length); let n = 0, sx = 0, topo = m.height;
-    for (let i = 0; i < a.length; i++) { d[i] = a[i] * 255; if (a[i] > .75) { n++; sx += i % m.width; topo = Math.min(topo, i / m.width | 0); } }
-    const w = m.width, h = m.height; r.close();
-    if (n > a.length * .015) { motor.porMascara({ d, w, h }); if (!motor.tocado) motor.alvo = [sx / n / w, Math.min(.9, topo / h + .12)]; miniaturas(); }
-    avisa(n > a.length * .015 ? 'Toque na foto para mirar o flash' : 'Não achei ninguém. Toque onde o flash deve bater', 3500);
-  } catch { seg = null; avisa('Toque na foto para mirar o flash', 3500); }
+    const s = await segmentador(); if (v !== vez || vivo) return;
+    const m = mascara(s, motor, 512);
+    if (m) { motor.porMascara(m); if (!motor.tocado) motor.alvo = m.alvo; miniaturas(); }
+    avisa(m ? 'Toque na foto para mirar o flash' : 'Não achei ninguém. Toque onde o flash deve bater', 3500);
+  } catch { if (v === vez) feita = -1; avisa('Toque na foto para mirar o flash', 3500); }
   pede();
 }
 function pinta() {
   pedido = 0; if (!motor?.fonte || motor.morto) return;
   const P = $('palco').getBoundingClientRect(), d = Math.min(3, devicePixelRatio || 1);
-  compor(tela, ctx, Math.min(1600, Math.max(P.width, P.height) * d));
+  compor(tela, ctx, Math.min(vivo ? vivo.lado : 1600, Math.max(P.width, P.height) * d));
   const e = Math.min(P.width / tela.width, P.height / tela.height);
   tela.style.width = tela.width * e + 'px'; tela.style.height = tela.height * e + 'px';
 }
-const pede = () => { if (!pedido) pedido = requestAnimationFrame(pinta); };
+const pede = () => { if (!pedido && !vivo) pedido = requestAnimationFrame(pinta); };
 
 function miniaturas() {
   const r = motor.w / motor.h, a = 68 / 80, w = a < r ? a / r : 1, h = a < r ? 1 : r / a;
@@ -133,7 +139,7 @@ async function poeLuts(fs) {
       const nome = f.name.replace(/\.cube$/i, ''), r = { id:'lut:' + nome, nome, ...lerCube(await f.text()) };
       await banco('readwrite', s => s.put(r)).catch(() => solto = true);
       ult = lookDe(r); const i = LOOKS.findIndex(l => l.id === r.id);
-      if (i < 0) LOOKS.push(ult); else { LOOKS[i] = ult; motor.luts.delete(r.id); }
+      if (i < 0) LOOKS.push(ult); else { LOOKS[i] = ult; editor.luts.delete(r.id); visor?.luts.delete(r.id); }
     } catch { ruins++; }
   }
   if (ult) { look = ult; Object.assign(aj, ult.fx, { forca:100 }); montaLooks(); miniaturas(); marca(); $('looks').children[LOOKS.indexOf(ult)].scrollIntoView({ inline:'center', block:'nearest' }); }
@@ -142,7 +148,7 @@ async function poeLuts(fs) {
 $('tirar').onclick = async () => {
   if (!look.lut) return; const id = look.id;
   try { await banco('readwrite', s => s.delete(id)); } catch { return avisa('Não deu para remover. Tente de novo.', 4000); }
-  LOOKS.splice(LOOKS.findIndex(l => l.id === id), 1); motor.luts.delete(id); look = LOOKS[1]; Object.assign(aj, look.fx, { forca:100 });
+  LOOKS.splice(LOOKS.findIndex(l => l.id === id), 1); editor.luts.delete(id); visor?.luts.delete(id); look = LOOKS[1]; Object.assign(aj, look.fx, { forca:100 });
   montaLooks(); miniaturas(); marca(); avisa('LUT removido');
 };
 montaLooks();
@@ -177,11 +183,11 @@ tela.onpointerup = e => {
 
 function abre(url, ok) {
   const im = new Image();
-  im.onload = () => { try { motor.carregar(im); vez++; motor.tocado = false; ox = oy = .5; miniaturas(); marca(); ok?.(); } catch (e) { avisa('Não deu para abrir essa foto. Tente outra.', 5000); } finally { if (url.startsWith('blob:')) URL.revokeObjectURL(url); } };
+  im.onload = () => { try { fechaVisor(); editor.carregar(im); vez++; editor.tocado = false; ox = oy = .5; miniaturas(); marca(); ok?.(); } catch (e) { avisa('Não deu para abrir essa foto. Tente outra.', 5000); } finally { if (url.startsWith('blob:')) URL.revokeObjectURL(url); } };
   im.onerror = () => avisa('Não deu para abrir essa foto. Tente outra.', 5000);
   im.src = url;
 }
-for (const id of ['rolo','camera']) $(id).onchange = e => { const f = e.target.files[0]; e.target.value = ''; if (f) { avisa('Abrindo…', 0); dataDaFoto(f).then(d => { quando = d; pede(); }); abre(URL.createObjectURL(f), () => { if (!aj.flash && !aj.arr) avisa(''); }); } };
+for (const id of ['rolo','nativa']) $(id).onchange = e => { const f = e.target.files[0]; e.target.value = ''; if (f) { avisa('Abrindo…', 0); dataDaFoto(f).then(d => { quando = d; pede(); }); abre(URL.createObjectURL(f), () => { if (!aj.flash && !aj.arr) avisa(''); }); } };
 $('data').onclick = () => { data = !data; marca(); };
 
 async function manda() {
@@ -211,8 +217,82 @@ $('salvar').onclick = () => {
 $('enviar').onclick = () => manda().catch(e => { if (e.name !== 'AbortError') $('dica').textContent = 'Segure o dedo na foto e escolha “Salvar em Fotos”.'; });
 $('fechar').onclick = () => $('folha').hidden = true;
 
+// ---- visor: câmera ao vivo com o look aplicado antes do clique ----
+const VF = 'requestVideoFrameCallback' in HTMLVideoElement.prototype;
+let lente = 'environment', abrindo = false;
+async function abreVisor() {
+  if (abrindo) return; abrindo = true; avisa('Abrindo a câmera…', 0); let fluxo = null;
+  try {
+    if (!navigator.mediaDevices?.getUserMedia) throw Object.assign(new Error(), { name:'SemCamera' });
+    paraFluxo();
+    fluxo = await navigator.mediaDevices.getUserMedia({ audio:false, video:{ facingMode:{ ideal:lente }, width:{ ideal:3840 }, height:{ ideal:2160 }, frameRate:{ ideal:30 } } });
+    const v = $('video'); v.srcObject = fluxo; await v.play();
+    visor ??= new Motor(); visor.masc = null; visor.tocado = false; visor.alvo = [.5, .42];
+    const faixa = fluxo.getVideoTracks()[0], cap = faixa.getCapabilities?.() || {};
+    vivo = { v, fluxo, faixa, lado:1200, t:0, n:0, seg:false, mini:0, torch:!!cap.torch, espelho:lente === 'user' };
+    motor = visor; antes = false; document.body.classList.add('vivo'); $('luz').hidden = !vivo.torch; $('luz').setAttribute('aria-pressed', luzReal);
+    faixa.onended = () => { if (vivo?.faixa === faixa) { fechaVisor(); avisa('A câmera foi interrompida. Toque em Câmera para voltar.', 5000); } };
+    avisa(''); marca(); gira(vivo);
+  } catch (e) {
+    fluxo?.getTracks().forEach(t => t.stop()); fechaVisor();
+    avisa(e.name === 'NotAllowedError' ? 'Sem acesso à câmera. Libere em Ajustes do iPhone, no Safari ou na 41Cam.' : 'Não consegui abrir a câmera ao vivo. Toque em Fotos e escolha Tirar Foto.', 7000);
+  }
+  abrindo = false;
+}
+function paraFluxo() { if (vivo) { vivo.fluxo.getTracks().forEach(t => { t.onended = null; t.stop(); }); vivo.v.srcObject = null; vivo = null; } }
+function fechaVisor() {
+  if (!vivo && motor === editor) return;
+  paraFluxo(); motor = editor; document.body.classList.remove('vivo'); if (editor.fonte) { miniaturas(); marca(); }
+}
+function gira(eu) {
+  if (vivo !== eu) return;
+  const t0 = performance.now();
+  if (eu.v.readyState >= 2 && visor.quadro(eu.v, eu.espelho)) {
+    pinta();
+    if (t0 - eu.mini > 2500) { eu.mini = t0; miniaturas(); }
+    // se o aparelho não acompanhar, baixa a resolução do visor (a foto sai cheia do mesmo jeito)
+    eu.t += performance.now() - t0; if (++eu.n === 30) { if (eu.t / 30 > 24 && eu.lado > 720) eu.lado -= 160; eu.media = eu.t / 30; eu.t = eu.n = 0; }
+    if (aj.flash || aj.arr) pessoaAoVivo();
+  }
+  VF ? eu.v.requestVideoFrameCallback(() => gira(eu)) : requestAnimationFrame(() => gira(eu));
+}
+async function pessoaAoVivo() {
+  const eu = vivo; if (!eu || eu.seg || !visor.fonte) return; eu.seg = true;
+  try {
+    const s = await segmentador(); if (vivo !== eu) return;
+    const m = mascara(s, visor, 256);
+    if (m) { visor.porMascara(m); if (!visor.tocado) visor.alvo = visor.alvo.map((a, i) => a + (m.alvo[i] - a) * .35); } else visor.masc = null;
+    setTimeout(() => eu.seg = false, 90);
+  } catch { visor.masc = null; setTimeout(() => eu.seg = false, 8000); }
+}
+let luzReal = false, clicando = false;
+$('luz').onclick = () => { luzReal = !luzReal; $('luz').setAttribute('aria-pressed', luzReal); };
+$('disparo').onclick = async () => {
+  const eu = vivo; if (!eu || clicando || !eu.v.videoWidth) return; clicando = true;
+  const lanterna = l => eu.faixa.applyConstraints({ advanced:[{ torch:l }] }).catch(() => {});
+  try {
+    if (luzReal && eu.torch) { await lanterna(true); await new Promise(r => setTimeout(r, 450)); }
+    if (vivo !== eu) return;
+    const c = document.createElement('canvas'), x = c.getContext('2d'); c.width = eu.v.videoWidth; c.height = eu.v.videoHeight;
+    if (eu.espelho) { x.translate(c.width, 0); x.scale(-1, 1); } x.drawImage(eu.v, 0, 0);
+    const mira = visor.tocado ? visor.alvo : null;
+    if (luzReal && eu.torch) await lanterna(false);
+    const p = $('pisca'); p.classList.remove('vai'); void p.offsetWidth; p.classList.add('vai');
+    const fx = ox, fy = oy;
+    editor.carregar(c); vez++; quando = new Date(); editor.tocado = !!mira; if (mira) editor.alvo = mira;
+    fechaVisor(); ox = fx; oy = fy; pede();
+  } catch { avisa('Não deu para fotografar. Tente de novo.', 4000); } finally { clicando = false; }
+};
+$('camera').onclick = abreVisor;
+$('sair').onclick = () => { fechaVisor(); avisa(''); };
+$('virar').onclick = () => { lente = lente === 'user' ? 'environment' : 'user'; abreVisor(); };
+let voltar = false;
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden && vivo) { voltar = true; fechaVisor(); } else if (!document.hidden && voltar) { voltar = false; abreVisor(); }
+});
+
 try {
-  motor = new Motor(); motor.aoVoltar = () => { miniaturas(); pede(); };
+  motor = editor = new Motor(); editor.aoVoltar = () => { miniaturas(); pede(); };
   const ro = new ResizeObserver(pede); ro.observe($('palco'));
   logo.onload = nome41.onload = pede; marca();
   banco('readonly', s => s.getAll()).then(rs => { if (rs.length) { LOOKS.push(...rs.filter(r => !LOOKS.some(l => l.id === r.id)).map(lookDe)); montaLooks(); if (motor.fonte) miniaturas(); marca(); } }).catch(() => {});
