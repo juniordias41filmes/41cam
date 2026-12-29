@@ -1,5 +1,5 @@
 // Rede primeiro (pega versão nova), cópia guardada quando estiver sem internet.
-const C = '41cam-v2', A = ['./','app.css','looks.js','motor.js','app.js','manifest.webmanifest','img/logo-41filmes.png','img/exemplo.jpg','img/icone-41-180.png'];
+const C = '41cam-v3', A = ['./','app.css','looks.js','motor.js','app.js','manifest.webmanifest','img/logo-41filmes.png','img/exemplo.jpg','img/icone-41-180.png'];
 self.addEventListener('install', e => { self.skipWaiting(); e.waitUntil(caches.open(C).then(c => c.addAll(A))); });
 self.addEventListener('activate', e => e.waitUntil(caches.keys().then(k => Promise.all(k.filter(x => x.startsWith('41cam-') && x !== C).map(x => caches.delete(x)))).then(() => clients.claim())));
 self.addEventListener('fetch', e => {
