@@ -10,7 +10,7 @@ const FS = `precision highp float;varying vec2 v;
 uniform sampler2D src,fino,largo;uniform vec4 rect;uniform vec2 px;
 uniform float forca,contraste,pivo,preto,branco,sat,teal,oliva,luzEv,temp,grao,haze,hal,vin;
 uniform vec3 sombra,luz;uniform sampler2D lut;uniform float lutN;
-uniform float nit,asp,suave,gN;uniform sampler2D tGrao;uniform vec2 sem;
+uniform float led,barro,ambar,denso,ceu,nit,asp,suave,gN;uniform sampler2D tGrao;uniform vec2 sem;
 float L(vec3 c){return dot(c,vec3(.2126,.7152,.0722));}
 vec3 lin(vec3 c){return pow(c,vec3(2.2));}
 // LUT 3D guardado como fatias de azul lado a lado
@@ -34,13 +34,22 @@ void main(){
  vec3 g=x;
  float az=max(0.,g.b-g.r);g.g+=teal*az*.22;g.b-=teal*az*.2;
  float vd=max(0.,g.g-max(g.r,g.b));g.r+=oliva*vd*.6;g.g-=oliva*vd*.22;
- float l=L(g);g=mix(vec3(l),g,sat);
+ float l=L(g);float cr=max(g.r,max(g.g,g.b))-min(g.r,min(g.g,g.b));float fri=smoothstep(-.05,.2,g.b-g.r)+smoothstep(.0,.2,g.g-g.r);
+ g=mix(g,mix(vec3(l),g,.62),led*smoothstep(.3,.85,cr)*(.45+.55*min(1.,fri)));
+ float qt=max(0.,g.r-max(g.g,g.b));g.r-=barro*qt*.28;g.g+=barro*qt*.06;g.b-=barro*max(0.,g.g-g.b)*.18;
+ l=L(g);g=mix(vec3(l),g,sat);
  g+=sombra*(1.-l)*(1.-l)*2.+luz*l*l*1.4;
  // curva em S em volta do pivô, sem cortar as pontas
  g=clamp(g,0.,1.);
  vec3 lo=pivo*pow(g/pivo,vec3(contraste)),hi=1.-(1.-pivo)*pow((1.-g)/(1.-pivo),vec3(contraste));
  g=mix(lo,hi,step(pivo,g));
  g=preto+g*(branco-preto);
+ // ceu: tira o azul e leva para verde-água pálido
+ if(ceu>0.){float az2=max(0.,g.b-g.r);float ll=L(g);vec3 pal=vec3(ll)+vec3(-.36,.035,.21)*az2;g=mix(g,pal,ceu*smoothstep(.02,.22,az2));}
+ // denso: cor saturada escurece em vez de brilhar, como corante de filme
+ if(denso>0.){float mx=max(g.r,max(g.g,g.b)),mn=min(g.r,min(g.g,g.b)),s=(mx-mn)/max(mx,.04);g*=1.-denso*.34*s*s;}
+ // ambar: sombra neutra e fria; o amarelo cresce com a luz e alivia no branco
+ if(ambar>0.){float q1=L(g);float k=smoothstep(.1,.62,q1)*(1.-.42*smoothstep(.78,1.,q1));g*=mix(vec3(1.),vec3(1.055,.975,.8),k*ambar);g+=vec3(-.012,.003,.008)*ambar*(1.-smoothstep(0.,.32,q1))*smoothstep(0.,.05,q1);}
  if(lutN>0.)g=cubo(x);
  x=mix(x,g,forca);
  vec2 q=(t-.5)*1.42;x*=1.-vin*.75*smoothstep(.25,1.15,dot(q,q));
@@ -175,9 +184,10 @@ class Motor {
     gl.uniform4f(u.rect, ...rect); gl.uniform2f(u.px, w, h);
     for (const k of ['contraste','pivo','preto','branco','sat','teal','oliva']) gl.uniform1f(u[k], look[k]);
     gl.uniform3f(u.sombra, ...look.sombra); gl.uniform3f(u.luz, ...look.luz);
-    gl.uniform1f(u.forca, aj.forca / 100); gl.uniform1f(u.luzEv, aj.luz / 60); gl.uniform1f(u.temp, aj.temp / 100);
+    gl.uniform1f(u.forca, aj.forca / 100); gl.uniform1f(u.luzEv, aj.luz / 60 + (look.ev || 0) * aj.forca / 100); gl.uniform1f(u.temp, aj.temp / 100);
     const f = FILMES.find(x => x.id === aj.filme) || FILMES[0];
     gl.activeTexture(gl.TEXTURE4); gl.bindTexture(gl.TEXTURE_2D, this.tGrao); gl.uniform1i(u.tGrao, 4);
+    for (const k of ['ambar','denso','ceu']) gl.uniform1f(u[k], look[k] || 0); gl.uniform1f(u.led, look.led || 0); gl.uniform1f(u.barro, look.barro || 0);
     gl.uniform1f(u.suave, f.suave); gl.uniform1f(u.gN, f.mm * 225 * (aj.zoom || 1)); gl.uniform2f(u.sem, ...this.sem); gl.uniform1f(u.grao, f.amp * aj.grao / 50);
     for (const k of ['haze','hal','vin']) gl.uniform1f(u[k], aj[k] / 100);
     gl.drawArrays(gl.TRIANGLES, 0, 3);

@@ -90,7 +90,7 @@ function miniaturas() {
     const g = motor.desenhar(look, { ...aj, filme:f.id, grao:f.id === aj.filme ? aj.grao : 50, zoom:z }, [(1 - w * z) / 2, (1 - h * z) * .36, w * z, h * z], 204, 240);
     $('filmes').children[i].firstChild.getContext('2d').drawImage(g, 0, 0);
   }); }
-  LOOKS.forEach((l, i) => {
+  lista.forEach((l, i) => {
     const g = motor.desenhar(l, { ...NEUTRO, forca:100, haze:l.fx.haze, hal:l.fx.hal, vin:l.fx.vin }, [(1 - w) / 2, (1 - h) / 2, w, h], 204, 240);
     $('looks').children[i].firstChild.getContext('2d').drawImage(g, 0, 0);
   });
@@ -108,7 +108,7 @@ function regua() {
 }
 function marca() {
   const p = (id, f) => [...$(id).children].forEach((b, i) => b.setAttribute('aria-pressed', f(i)));
-  p('looks', i => LOOKS[i] === look); p('filmes', i => FILMES[i].id === aj.filme); p('ajustes', i => AJ[i][0] === sel); p('formatos', i => FORMATOS[i] === formato); p('molduras', i => MOLDURAS[i][0] === moldura);
+  p('looks', i => lista[i] === look); p('familias', i => FAMILIAS[i][0] === fam); $('estrela').hidden = look.id === 'original'; $('estrela').setAttribute('aria-pressed', favs.includes(look.id)); p('filmes', i => FILMES[i].id === aj.filme); p('ajustes', i => AJ[i][0] === sel); p('formatos', i => FORMATOS[i] === formato); p('molduras', i => MOLDURAS[i][0] === moldura);
   document.querySelectorAll('.aba').forEach(b => { b.setAttribute('aria-pressed', b.dataset.p === aba); $('p-' + b.dataset.p).hidden = b.dataset.p !== aba; });
   $('tirar').hidden = !(look.lut && aba === 'looks');
   $('data').setAttribute('aria-pressed', data);
@@ -116,17 +116,24 @@ function marca() {
   regua(); pede();
 }
 const botoes = (id, lista, nome, ao) => lista.forEach(it => { const b = document.createElement('button'); b.textContent = nome(it); b.onclick = () => { ao(it); b.scrollIntoView({ inline:'center', block:'nearest', behavior:'smooth' }); marca(); }; $(id).append(b); });
+// famílias: o Original abre todas; os LUTs do usuário ficam no fim de Da casa
+let fam = 'casa', lista = [], favs = [];
+try { favs = JSON.parse(localStorage.favs || '[]'); } catch {}
+if (!Array.isArray(favs)) favs = [];
 function montaLooks() {
   $('looks').replaceChildren();
-  botoes('looks', LOOKS, l => l.nome, l => { usaLook(l); titulo(l.nome); });
+  lista = LOOKS.filter(l => fam === 'fav' ? favs.includes(l.id) : l.id === 'original' || l.fam === fam);
+  if (!lista.length) { const p = document.createElement('p'); p.className = 'nada'; p.textContent = 'Escolha um look e toque na estrela para guardar aqui.'; return $('looks').append(p); }
+  botoes('looks', lista, l => l.nome, l => { usaLook(l); titulo(l.nome); });
   [...$('looks').children].forEach(b => { const c = document.createElement('canvas'); c.width = 204; c.height = 240; b.prepend(c); });
+  if (fam !== 'casa') return;
   const mais = document.createElement('label'); mais.className = 'mais'; mais.innerHTML = '<i>+</i>Seu LUT<input id="cube" type="file" multiple>';
   mais.querySelector("input").onchange = e => { const fs = [...e.target.files]; e.target.value = ''; poeLuts(fs); };
   $('looks').append(mais);
 }
 // LUTs do usuário: ficam só neste aparelho (IndexedDB)
 const banco = (modo, f) => new Promise((ok, no) => { const a = indexedDB.open('41cam', 1); a.onupgradeneeded = () => a.result.createObjectStore('luts', { keyPath:'id' }); a.onerror = () => no(a.error); a.onsuccess = () => { const t = a.result.transaction('luts', modo), r = f(t.objectStore('luts')); t.oncomplete = () => { a.result.close(); ok(r.result); }; t.onerror = t.onabort = () => no(t.error); }; });
-const lookDe = r => ({ ...LOOKS[0], id:r.id, nome:r.nome, lut:{ n:r.n, d:r.d }, fx:{ filme:'limpo', grao:0, haze:0, hal:0, vin:0 } });
+const lookDe = r => ({ ...LOOKS[0], id:r.id, fam:'casa', nome:r.nome, lut:{ n:r.n, d:r.d }, fx:{ filme:'limpo', grao:0, haze:0, hal:0, vin:0 } });
 async function poeLuts(fs) {
   let ult = null, ruins = 0, solto = false;
   for (const f of fs) {
@@ -137,14 +144,25 @@ async function poeLuts(fs) {
       if (i < 0) LOOKS.push(ult); else { LOOKS[i] = ult; editor.luts.delete(r.id); visor?.luts.delete(r.id); }
     } catch { ruins++; }
   }
-  if (ult) { usaLook(ult); montaLooks(); miniaturas(); marca(); $('looks').children[LOOKS.indexOf(ult)].scrollIntoView({ inline:'center', block:'nearest' }); }
+  if (ult) { fam = 'casa'; usaLook(ult); montaLooks(); miniaturas(); marca(); $('looks').children[lista.indexOf(ult)].scrollIntoView({ inline:'center', block:'nearest' }); }
   avisa(ruins ? 'Não consegui ler esse arquivo. Escolha um LUT .cube 3D.' : solto ? 'LUT aberto, mas o iPhone não deixou guardar.' : ult ? 'LUT guardado neste aparelho' : '', 4000);
 }
 $('tirar').onclick = async () => {
   if (!look.lut) return; const id = look.id;
   try { await banco('readwrite', s => s.delete(id)); } catch { return avisa('Não deu para remover. Tente de novo.', 4000); }
-  LOOKS.splice(LOOKS.findIndex(l => l.id === id), 1); editor.luts.delete(id); visor?.luts.delete(id); usaLook(LOOKS[1]);
+  LOOKS.splice(LOOKS.findIndex(l => l.id === id), 1); editor.luts.delete(id); visor?.luts.delete(id); if (favs.includes(id)) guardaFavs(favs.filter(f => f !== id)); usaLook(LOOKS[1]);
   montaLooks(); miniaturas(); marca(); avisa('LUT removido');
+};
+const guardaFavs = f => { favs = f; try { localStorage.favs = JSON.stringify(f); } catch {} };
+function abreFamilia(f) {
+  fam = f; montaLooks(); miniaturas(); marca();
+  const i = lista.indexOf(look); $('looks').scrollLeft = 0; if (i > 0) $('looks').children[i].scrollIntoView({ inline:'center', block:'nearest' });
+}
+FAMILIAS.forEach(([id, nome]) => { const b = document.createElement('button'); b.textContent = nome; b.onclick = () => abreFamilia(id); $('familias').append(b); });
+$('estrela').onclick = () => {
+  const tem = favs.includes(look.id); guardaFavs(tem ? favs.filter(f => f !== look.id) : [...favs, look.id]);
+  if (fam === 'fav') abreFamilia('fav'); else marca();
+  avisa(tem ? look.nome + ' saiu dos Favoritos' : look.nome + ' está nos Favoritos');
 };
 montaLooks();
 botoes('filmes', FILMES, f => f.nome, f => { filmeFixo = true; aj.filme = f.id; aj.grao = f.mm ? 50 : 0; titulo(f.nome); });
@@ -189,7 +207,10 @@ const solta = e => {
   const dx = e.clientX - g[0]; if (e.type !== 'pointerup' || formato[2] || Math.abs(dx) < 45 || Math.abs(dx) < Math.abs(e.clientY - g[1]) * 1.5) return;
   const d = dx < 0 ? 1 : -1;
   if (aba === 'filme') return FILMES[FILMES.findIndex(f => f.id === aj.filme) + d] && $('filmes').children[FILMES.findIndex(f => f.id === aj.filme) + d].click();
-  const n = LOOKS.indexOf(look) + d; if (LOOKS[n]) $('looks').children[n].click();
+  let n = lista.indexOf(look) + d;
+  // no fim da família, segue para a vizinha
+  if (!lista[n] && fam !== 'fav') { const v = FAMILIAS[FAMILIAS.findIndex(f => f[0] === fam) + d]; if (!v || v[0] === 'fav') return; abreFamilia(v[0]); n = d > 0 ? 1 : lista.length - 1; }
+  if (lista[n]) $('looks').children[n].click();
 };
 tela.onpointerup = tela.onpointercancel = solta;
 
@@ -215,7 +236,7 @@ function revela(id, cor, sobre) {
 function dica(k, t) { avisa(''); try { if (localStorage['dica-' + k]) return; localStorage['dica-' + k] = 1; } catch {} avisa(t, 5000); }
 function abre(url, ok) {
   const im = new Image();
-  im.onload = () => { try { fechaVisor(); editor.carregar(im); ox = oy = .5; miniaturas(); marca(); ok?.(); } catch (e) { avisa('Não deu para abrir essa foto. Tente outra.', 5000); } finally { if (url.startsWith('blob:')) URL.revokeObjectURL(url); } };
+  im.onload = () => { try { editor.carregar(im); fechaVisor(); ox = oy = .5; miniaturas(); marca(); ok?.(); } catch (e) { avisa('Não deu para abrir essa foto. Tente outra.', 5000); } finally { if (url.startsWith('blob:')) URL.revokeObjectURL(url); } };
   im.onerror = () => avisa('Não deu para abrir essa foto. Tente outra.', 5000);
   im.src = url;
 }
